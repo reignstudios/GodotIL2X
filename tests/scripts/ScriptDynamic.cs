@@ -1,7 +1,12 @@
 using Godot;
 using Godot.Collections;
 
-/// <summary>A script with properties that are decided while the game runs.</summary>
+/// <summary>
+/// A script with properties that are decided while the game runs. It has [Tool]: the editor
+/// (and an export, which loads every scene in the editor and saves it again) keeps the value
+/// a scene gives such a property only when the script runs there and says that it has it.
+/// </summary>
+[Tool]
 public partial class ScriptDynamic : Node
 {
     private readonly System.Collections.Generic.Dictionary<string, Variant> _values = new System.Collections.Generic.Dictionary<string, Variant>();

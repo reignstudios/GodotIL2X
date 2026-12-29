@@ -994,6 +994,8 @@ PASS scripts.instances.two_objects
 PASS scripts.instances.own_state
 PASS scripts.instances.ready_in_the_tree
 PASS scripts.instances.free
+PASS scripts.export.script_is_found_by_its_path
+PASS scripts.export.no_source_text
 PASS scripts.process.called
 PASS scripts.process.seen_by_gdscript
 PASS scripts.free.queue_free
@@ -3144,4 +3146,4 @@ PASS menu.escape_closes
 PASS menu.tab_opens
 PASS menu.tab_closes
 PASS menu.viewer.shows_the_results
-SELFTEST passed=3145 failed=0
+SELFTEST passed=3147 failed=0

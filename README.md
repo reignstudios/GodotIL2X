@@ -179,6 +179,7 @@ Everything in "The rules" below holds for a script as for a class, because a scr
 - **A script can be attached to an object of a class of the engine only**, and of the class its C# class derives from. An object that is of a C# class already (a node of the type `Enemy`, or a node with another C# script) does not take one: derive the class instead.
 - **`SetScript` in C# replaces the C# object**: after `body.SetScript(script)` the variable `body` stands for nothing. Take the id before and ask Godot again: `var enemy = (Enemy)GodotObject.InstanceFromId(id);`. (Godot's own C# has the same rule.)
 - **A file with several classes, or with another name than its class, is plain code** and not a script. So is everything below `addons/godot_il2x/`.
+- **Properties a script makes while it runs** (`_GetPropertyList`, `_Get`, `_Set`) are known to the editor only when the class has `[Tool]`, as with GDScript. Without it the editor does not show them, and a value written into a scene file by hand is dropped when the editor saves the scene, and by an export. (A node of the node type keeps them without `[Tool]`.)
 - Godot writes a file `Enemy.cs.uid` next to a script, as for GDScript. Keep it in git.
 
 Opening a script from the editor follows Editor Settings > Text Editor > External: with an external editor set there, Godot starts it. Otherwise Godot's own script editor shows the file, with colors for C#, and checks nothing: the build does.
@@ -241,6 +242,8 @@ addons/godot_il2x/tools/publish.ps1 -Runtime dotnet -Export "Windows Desktop" -G
 
 - **IL2X:** the folder holds the executable, its `.pck`, `godot_il2x.dll` and `godot_il2x_game.dll` (1.1 MB for the class above). It runs on a PC without .NET.
 - **.NET:** the folder holds the executable, its `.pck`, `godot_il2x.dll`, your assembly, the bindings (5 MB), the loader and a small settings file. The PC that runs it needs the .NET 10 runtime.
+
+**The text of your C# files is not in the exported game.** Scenes with `.cs` scripts work as in the project: the pack has the path of each script with an empty file, and nothing of the other `.cs` files; the classes are in the game library or assembly.
 
 Exporting with the button of Godot's export dialog gives only the executable, the `.pck` and `godot_il2x.dll`. The files of the C# runtime are added by the command above, so export with the command.
 

@@ -428,11 +428,14 @@ public partial class CSharpBuildPlugin : EditorPlugin
     private ItemList? _list;
     // The assembly the C# code of the editor was loaded from, as CSharpBuild.BuiltAssemblyStamp gives it.
     private string _loaded = "";
+    private CSharpExportPlugin? _export;
 
     public override void _EnterTree()
     {
         _loaded = CSharpBuild.BuiltAssemblyStamp();
         AddToolMenuItem(MenuText, Callable.From(BuildFromMenu));
+        _export = new CSharpExportPlugin();
+        AddExportPlugin(_export);
 
         _panel = new VBoxContainer();
         _panel.Name = "CSharpBuildPanel";
@@ -463,6 +466,11 @@ public partial class CSharpBuildPlugin : EditorPlugin
     public override void _ExitTree()
     {
         RemoveToolMenuItem(MenuText);
+        if (_export != null)
+        {
+            RemoveExportPlugin(_export);
+            _export = null;
+        }
         if (_panel != null)
         {
             RemoveControlFromBottomPanel(_panel);

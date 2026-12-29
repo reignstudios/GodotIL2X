@@ -249,6 +249,20 @@ public partial class ScriptsTest : TestCase
         second.Free();
         Check("instances.free", !IsInstanceValid(second) && IsInstanceValid(first) && Throws(() => second.GetName(), "freed"));
         _instance = first;
+        ExportedFiles();
+    }
+
+    /// <summary>
+    /// An exported game has the path of a script and not its text, and nothing of a .cs file
+    /// that is no script. In the project the files are simply there.
+    /// </summary>
+    private void ExportedFiles()
+    {
+        const string script = "res://tests/scripts/ScriptEnemy.cs";
+        const string plain = "res://tests/classes/ClassKinds.cs";
+        bool exported = OS.HasFeature("template");
+        Check("export.script_is_found_by_its_path", ResourceLoader.Exists(script) && GD.Load<Script>(script) is CSharpScript found && found.CanInstantiate());
+        Check("export.no_source_text", !exported || (FileAccess.GetFileAsString(script).Trim().Length == 0 && !FileAccess.FileExists(plain)));
     }
 
     private static bool Throws(Action action, string inMessage)
