@@ -22,11 +22,13 @@ namespace Godot.NativeInterop
 
 namespace Godot
 {
+    [GodotClassName("Object")]
     public unsafe partial class GodotObject
     {
         internal static GodotObject GodotAdopt(nint nativePtr) => new GodotObject((void*)nativePtr, default);
     }
 
+    [GodotClassName("Node")]
     public unsafe partial class Node : GodotObject
     {
         internal static new ClassInfo s_classInfo = null!;
@@ -56,6 +58,7 @@ namespace Godot
         }
     }
 
+    [GodotClassName("Node3D")]
     public unsafe partial class Node3D : Node
     {
         internal static new ClassInfo s_classInfo = null!;
@@ -89,6 +92,7 @@ namespace Godot
         }
     }
 
+    [GodotClassName("VisualInstance3D")]
     public unsafe partial class VisualInstance3D : Node3D
     {
         internal static new ClassInfo s_classInfo = null!;
@@ -108,6 +112,7 @@ namespace Godot
         protected internal override ClassInfo GetGodotClassInfo() => s_classInfo;
     }
 
+    [GodotClassName("GeometryInstance3D")]
     public unsafe partial class GeometryInstance3D : VisualInstance3D
     {
         internal static new ClassInfo s_classInfo = null!;
@@ -127,6 +132,7 @@ namespace Godot
         protected internal override ClassInfo GetGodotClassInfo() => s_classInfo;
     }
 
+    [GodotClassName("MeshInstance3D")]
     public unsafe partial class MeshInstance3D : GeometryInstance3D
     {
         internal static new ClassInfo s_classInfo = null!;

@@ -30,6 +30,11 @@
 
   <ItemGroup>
     <ProjectReference Include="$(GodotIL2XManagedDir)GodotIL2X.Bindings\GodotIL2X.Bindings.csproj" />
+    <!-- Runs in the compiler: writes the registration of the game's node classes,
+         godot_il2x_init and Main. -->
+    <ProjectReference Include="$(GodotIL2XManagedDir)GodotIL2X.SourceGenerators\GodotIL2X.SourceGenerators.csproj"
+                      OutputItemType="Analyzer"
+                      ReferenceOutputAssembly="false" />
   </ItemGroup>
 
   <ItemGroup>

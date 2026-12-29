@@ -24,6 +24,8 @@ internal static unsafe class Marshalling
     private const int StringFromStringName = 2;
     private const int StringFromNodePath = 3;
     private const int NodePathFromString = 2;
+    private const int StringNameFromStringName = 1;
+    private const int NodePathFromNodePath = 1;
 
     private static nint[] s_variantFromType = null!;
     private static nint[] s_variantToType = null!;
@@ -35,6 +37,8 @@ internal static unsafe class Marshalling
     private static delegate* unmanaged[Cdecl]<void*, void**, void> s_stringFromStringName;
     private static delegate* unmanaged[Cdecl]<void*, void**, void> s_stringFromNodePath;
     private static delegate* unmanaged[Cdecl]<void*, void**, void> s_nodePathFromString;
+    private static delegate* unmanaged[Cdecl]<void*, void**, void> s_stringNameCopy;
+    private static delegate* unmanaged[Cdecl]<void*, void**, void> s_nodePathCopy;
 
     /// <summary>Called once at init, after <see cref="Native.Load"/>.</summary>
     public static void Init()
@@ -49,6 +53,8 @@ internal static unsafe class Marshalling
         s_stringFromStringName = (delegate* unmanaged[Cdecl]<void*, void**, void>)Native.VariantGetPtrConstructor(TypeString, StringFromStringName);
         s_stringFromNodePath = (delegate* unmanaged[Cdecl]<void*, void**, void>)Native.VariantGetPtrConstructor(TypeString, StringFromNodePath);
         s_nodePathFromString = (delegate* unmanaged[Cdecl]<void*, void**, void>)Native.VariantGetPtrConstructor(TypeNodePath, NodePathFromString);
+        s_stringNameCopy = (delegate* unmanaged[Cdecl]<void*, void**, void>)Native.VariantGetPtrConstructor(TypeStringName, StringNameFromStringName);
+        s_nodePathCopy = (delegate* unmanaged[Cdecl]<void*, void**, void>)Native.VariantGetPtrConstructor(TypeNodePath, NodePathFromNodePath);
     }
 
     // ---- Variant <-> typed value ----
@@ -183,6 +189,16 @@ internal static unsafe class Marshalling
         }
     }
 
+    /// <summary>A second reference to the StringName at the given address. The caller destroys it.</summary>
+    public static nint CopyStringName(void* nativeStringName)
+    {
+        nint copy = 0;
+        void** arguments = stackalloc void*[1];
+        arguments[0] = nativeStringName;
+        s_stringNameCopy(&copy, arguments);
+        return copy;
+    }
+
     public static string StringNameToManaged(void* nativeStringName)
     {
         nint text = 0;
@@ -217,6 +233,16 @@ internal static unsafe class Marshalling
         {
             s_nodePathDestroy(&value);
         }
+    }
+
+    /// <summary>A second reference to the NodePath at the given address. The caller destroys it.</summary>
+    public static nint CopyNodePath(void* nativeNodePath)
+    {
+        nint copy = 0;
+        void** arguments = stackalloc void*[1];
+        arguments[0] = nativeNodePath;
+        s_nodePathCopy(&copy, arguments);
+        return copy;
     }
 
     public static string NodePathToManaged(void* nativeNodePath)

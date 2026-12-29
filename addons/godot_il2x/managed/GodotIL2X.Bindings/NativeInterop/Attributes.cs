@@ -3,6 +3,21 @@ using System;
 namespace Godot.NativeInterop
 {
     /// <summary>
+    /// On an engine class: its name inside Godot. The source generator reads it at
+    /// compile time to know which Godot class a game class derives from.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Class, Inherited = false)]
+    public sealed class GodotClassNameAttribute : Attribute
+    {
+        public GodotClassNameAttribute(string name)
+        {
+            Name = name;
+        }
+
+        public string Name { get; }
+    }
+
+    /// <summary>
     /// Marks a C# method of an engine class as one of Godot's virtual methods and
     /// gives its Godot name. The source generator reads it at compile time to
     /// know which overrides of a game class Godot has to be told about.
