@@ -110,6 +110,29 @@ void gdil2x_error(const char *p_format, ...) {
 	s_print_error(text, "godot_il2x", "addons/godot_il2x", 0, true);
 }
 
+/* ---- Marks of this process. ---- */
+
+void gdil2x_mark_set(const char *p_name, const char *p_value) {
+	char text[GDIL2X_PATH_MAX * 3 + 32];
+	snprintf(text, sizeof(text), "%lu|%s", gdil2x_platform_process_id(), p_value);
+	gdil2x_platform_setenv(p_name, text);
+}
+
+bool gdil2x_mark_get(const char *p_name, char *r_value, size_t p_capacity) {
+	char text[GDIL2X_PATH_MAX * 3 + 32];
+	char mine[32];
+	if (!gdil2x_platform_getenv(p_name, text, sizeof(text))) {
+		return false;
+	}
+	int length = snprintf(mine, sizeof(mine), "%lu|", gdil2x_platform_process_id());
+	if (strncmp(text, mine, (size_t)length) != 0) {
+		/* The mark of the process that started this one. */
+		return false;
+	}
+	snprintf(r_value, p_capacity, "%s", text + length);
+	return true;
+}
+
 /* ---- Settings and the choice of runtime. ---- */
 
 static const gdil2x_runtime *const s_runtimes[] = {

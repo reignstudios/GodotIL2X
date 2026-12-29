@@ -1,0 +1,25 @@
+PASS play.editor.runs_a_copy_of_the_loader
+PASS play.editor.runs_the_loader_that_is_built
+PASS play.loader.is_the_same_after_a_git_commit
+PASS play.new_script.play_builds_and_runs
+PASS play.nothing_changed.play_runs
+PASS play.nothing_changed.nothing_is_written
+PASS play.changed_script.play_runs_the_new_code
+PASS play.running_games.a_game_outside_the_editor_runs
+PASS play.running_games.build_succeeds
+PASS play.running_games.games_go_on
+PASS play.running_games.play_runs_the_new_code
+PASS play.running_games.the_game_outside_goes_on
+PASS play.changed_loader.play_builds_and_runs
+PASS play.changed_loader.editor_says_that_it_runs_another_loader
+PASS play.changed_loader.a_game_on_dotnet_runs_a_copy_of_the_new_one
+PASS play.changed_loader.back.play_builds_and_runs
+PASS play.changed_loader.back.the_same_source_is_the_same_loader
+PASS play.clean.nothing_is_held_by_the_editor
+PASS play.clean.play_builds_everything_and_runs
+PASS play.clean.the_loader_is_built_the_same_again
+PASS play.other_runtime.play_builds_and_runs
+PASS play.other_runtime.back.play_builds_and_runs
+PASS play.cleanup.builds
+PASS play.cleanup.the_class_is_gone
+PLAYTEST passed=24 failed=0

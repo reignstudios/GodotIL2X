@@ -1,0 +1,367 @@
+extends SceneTree
+## The play test: Play builds and starts the game from an editor that stays open. Run with
+##   tests/run.ps1 -Godot <godot console executable> -Play [-Runtime dotnet|il2x]
+## which starts the editor headless with this script. It writes a C# script and a scene into
+## tests/editor/, and plays the scene again and again, as the Play button does: Godot asks the
+## build plugin to build, and starts the game as a program of its own. The game says in a
+## file under user:// which build it is and which runtime it runs on.
+##
+## What is played, all in one session of the editor:
+##   - the new script, then again with nothing changed, then with the script changed;
+##   - while an earlier game and a game started outside the editor still run;
+##   - after the source of the addon's loader changed (the editor runs the loader);
+##   - after everything a build writes was removed;
+##   - on the other runtime, and back.
+## Every one of these writes files that a running editor or game uses. They run copies
+## (addons/godot_il2x/native/src/run_copy.c), so each build succeeds.
+##
+## It prints one line per check ("PASS play.<name>" or "FAIL play.<name>: <what>") and a last
+## line "PLAYTEST passed=<n> failed=<n>", and ends the editor. The files it wrote are removed
+## at the end, the loader's source is as it was, and a last build brings the C# code back to
+## what the project has. The editor runs C# on .NET here; -Runtime names the runtime of the
+## game. The environment variable IL2X names the IL2X compiler, which both runs need.
+
+const SOURCE := "res://tests/editor/PlayTestProbe.cs"
+const SCENE := "res://tests/editor/play_test_scene.tscn"
+const SETTINGS := "res://addons/godot_il2x/godot_il2x.cfg"
+const GAME_SETTINGS := "res://addons/godot_il2x/bin/godot_il2x_game.cfg"
+const LOADER := "res://addons/godot_il2x/bin/GodotIL2X.Loader.dll"
+const LOADER_CONFIG := "res://addons/godot_il2x/bin/GodotIL2X.Loader.runtimeconfig.json"
+const LOADER_SOURCE := "res://addons/godot_il2x/managed/GodotIL2X.Loader/Entry.cs"
+const LOADER_SOURCE_MARK := "\n// A line of tests/editor/play_test.gd, which removes it again.\n"
+const IL2X_GAME := "res://addons/godot_il2x/bin/godot_il2x_game.dll"
+const RUN_FOLDER := "res://.godot/godot_il2x/run"
+## The game is told through this variable under which name it writes its file.
+const NAME_VARIABLE := "GODOT_IL2X_PLAY_TEST"
+const RUNTIME_VARIABLE := "GODOT_IL2X_RUNTIME"
+const RUN_ARGUMENTS := "editor/run/main_run_args"
+
+const SOURCE_TEXT := """using Godot;
+
+/// <summary>Written by tests/editor/play_test.gd: says in a file that the game runs, and which build it is.</summary>
+public partial class PlayTestProbe : Node
+{
+    public override void _Ready()
+    {
+        string name = OS.GetEnvironment("GODOT_IL2X_PLAY_TEST");
+        if (name.Length == 0)
+        {
+            return;
+        }
+        using FileAccess file = FileAccess.Open("user://play_test_" + name + ".txt", FileAccess.ModeFlags.Write);
+        file.StoreString("TOKEN " + CSharpRuntime.Name);
+    }
+}
+"""
+
+const SCENE_TEXT := """[gd_scene load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://tests/editor/PlayTestProbe.cs" id="1"]
+
+[node name="PlayTest" type="Node"]
+script = ExtResource("1")
+"""
+
+## How long a game may take to start and write its file, and the editor to do what it is asked.
+const WAIT_MSEC := 120000
+
+var _passed := 0
+var _failed := 0
+var _runtime := ""
+var _other := ""
+var _runtime_before := ""
+var _arguments_before: Variant
+var _loader_source_before := ""
+var _outside_game := -1
+
+
+func _initialize() -> void:
+	_run()
+
+
+func _run() -> void:
+	if not await _wait(func() -> bool: return root.is_node_ready() and not EditorInterface.get_resource_filesystem().is_scanning() and _plugin() != null):
+		_check("editor_started", false)
+		_end()
+		return
+	_runtime_before = OS.get_environment(RUNTIME_VARIABLE)
+	_runtime = _runtime_before if not _runtime_before.is_empty() else _setting(SETTINGS, "runtime")
+	_other = "il2x" if _runtime == "dotnet" else "dotnet"
+	# The game runs without a window when the editor of this test has none. (The setting is
+	# changed in memory only.)
+	_arguments_before = ProjectSettings.get_setting(RUN_ARGUMENTS)
+	if DisplayServer.get_name() == "headless":
+		ProjectSettings.set_setting(RUN_ARGUMENTS, "--headless")
+	_loader_source_before = FileAccess.get_file_as_string(LOADER_SOURCE)
+	if _loader_source_before.ends_with(LOADER_SOURCE_MARK):
+		# An earlier run was stopped half way.
+		_loader_source_before = _loader_source_before.trim_suffix(LOADER_SOURCE_MARK)
+		_write(LOADER_SOURCE, _loader_source_before)
+	_remove_files()
+
+	_check("editor.runs_a_copy_of_the_loader", _loader_of_the_editor().begins_with(ProjectSettings.globalize_path(RUN_FOLDER)) and FileAccess.file_exists(_loader_of_the_editor()),
+		_loader_of_the_editor())
+	_check("editor.runs_the_loader_that_is_built", not _plugin().call("loader_changed"))
+	_check("loader.is_the_same_after_a_git_commit", not _contains(FileAccess.get_file_as_bytes(LOADER), "1.0.0+".to_utf8_buffer()))
+
+	# A new script, played for the first time.
+	_write(SCENE, SCENE_TEXT)
+	_write(SOURCE, SOURCE_TEXT.replace("TOKEN", "one"))
+	var what := await _play("one " + _runtime)
+	_check("new_script.play_builds_and_runs", what.is_empty(), what)
+
+	# (a) Nothing changed: Play writes none of the files a program runs.
+	var times := _file_times()
+	what = await _play("one " + _runtime)
+	_check("nothing_changed.play_runs", what.is_empty(), what)
+	_check("nothing_changed.nothing_is_written", _file_times() == times, "%s, before %s" % [_file_times(), times])
+
+	# (b) The script changed.
+	_write(SOURCE, SOURCE_TEXT.replace("TOKEN", "two"))
+	what = await _play("two " + _runtime)
+	_check("changed_script.play_runs_the_new_code", what.is_empty(), what)
+
+	# (f) Games that still run: the one Play started, and one started outside the editor.
+	OS.set_environment(NAME_VARIABLE, "outside")
+	_remove(_game_file("outside"))
+	_outside_game = OS.create_process(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://"), SCENE])
+	what = await _wait_for_game("outside", "two " + _runtime)
+	_check("running_games.a_game_outside_the_editor_runs", what.is_empty(), what)
+	_write(SOURCE, SOURCE_TEXT.replace("TOKEN", "three"))
+	var built: bool = _plugin().call("build_now")
+	_check("running_games.build_succeeds", built, "\n".join(_plugin().call("error_lines")))
+	_check("running_games.games_go_on", EditorInterface.is_playing_scene() and OS.is_process_running(_outside_game))
+	what = await _play("three " + _runtime)
+	_check("running_games.play_runs_the_new_code", what.is_empty(), what)
+	_check("running_games.the_game_outside_goes_on", OS.is_process_running(_outside_game) and FileAccess.get_file_as_string(_game_file("outside")) == "two " + _runtime)
+	OS.kill(_outside_game)
+	_outside_game = -1
+
+	# (c) The loader's own source changed. The editor runs the loader, and goes on running the
+	# one it started with; the build writes the new one, and a game takes it.
+	_write(LOADER_SOURCE, _loader_source_before + LOADER_SOURCE_MARK)
+	what = await _play("three " + _runtime)
+	_check("changed_loader.play_builds_and_runs", what.is_empty(), what)
+	_check("changed_loader.editor_says_that_it_runs_another_loader", _plugin().call("loader_changed"))
+	_check("changed_loader.a_game_on_dotnet_runs_a_copy_of_the_new_one", _runtime != "dotnet" or _copies_of_the_loader() >= 2, "%d copies" % _copies_of_the_loader())
+	_write(LOADER_SOURCE, _loader_source_before)
+	what = await _play("three " + _runtime)
+	_check("changed_loader.back.play_builds_and_runs", what.is_empty(), what)
+	_check("changed_loader.back.the_same_source_is_the_same_loader", not _plugin().call("loader_changed"))
+
+	# (d) Everything a build writes is removed, with the editor open.
+	await _stop()
+	what = _clean()
+	_check("clean.nothing_is_held_by_the_editor", what.is_empty(), what)
+	what = await _play("three " + _runtime)
+	_check("clean.play_builds_everything_and_runs", what.is_empty(), what)
+	_check("clean.the_loader_is_built_the_same_again", FileAccess.file_exists(LOADER) and not _plugin().call("loader_changed"))
+
+	# (e) The game on the other runtime, and back.
+	OS.set_environment(RUNTIME_VARIABLE, _other)
+	what = await _play("three " + _other)
+	_check("other_runtime.play_builds_and_runs", what.is_empty(), what)
+	OS.set_environment(RUNTIME_VARIABLE, _runtime)
+	what = await _play("three " + _runtime)
+	_check("other_runtime.back.play_builds_and_runs", what.is_empty(), what)
+
+	# The project as it was.
+	await _stop()
+	_remove_files()
+	var loads := _load_count()
+	_check("cleanup.builds", _plugin().call("build_now"), "\n".join(_plugin().call("error_lines")))
+	await _wait(func() -> bool: return _load_count() == loads + 1 and _plugin() != null)
+	_check("cleanup.the_class_is_gone", not ClassDB.class_exists("PlayTestProbe"))
+	# After each load the editor makes its class reference again, on another thread. Asking
+	# for a page waits for that thread: an editor that is closed while the thread still works
+	# crashes in Godot's own code.
+	await _wait(func() -> bool: return _help_text("ReloadProbe").contains("For the reload test"))
+	await process_frame
+	await process_frame
+	await process_frame
+	_end()
+
+
+func _end() -> void:
+	if _outside_game > 0:
+		OS.kill(_outside_game)
+	if EditorInterface.is_playing_scene():
+		EditorInterface.stop_playing_scene()
+	OS.set_environment(NAME_VARIABLE, "")
+	if _runtime_before.is_empty():
+		OS.unset_environment(RUNTIME_VARIABLE)
+	else:
+		OS.set_environment(RUNTIME_VARIABLE, _runtime_before)
+	ProjectSettings.set_setting(RUN_ARGUMENTS, _arguments_before)
+	if not _loader_source_before.is_empty() and FileAccess.get_file_as_string(LOADER_SOURCE) != _loader_source_before:
+		_write(LOADER_SOURCE, _loader_source_before)
+	_remove_files()
+	print("PLAYTEST passed=%d failed=%d" % [_passed, _failed])
+	quit(0 if _failed == 0 and _passed > 0 else 1)
+
+
+func _check(name: String, condition: bool, what: String = "") -> void:
+	if condition:
+		_passed += 1
+		print("PASS play.%s" % name)
+	else:
+		_failed += 1
+		print("FAIL play.%s%s" % [name, "" if what.is_empty() else ": " + what])
+
+
+## Waits, a frame at a time, until the condition holds. False when the time is up.
+func _wait(condition: Callable) -> bool:
+	var limit := Time.get_ticks_msec() + WAIT_MSEC
+	while Time.get_ticks_msec() < limit:
+		if condition.call():
+			return true
+		await process_frame
+	return false
+
+
+## What the Play button does, for the scene of this test: the editor stops a game that still
+## runs, has the plugins build, and starts the game. Empty when the game then says what is
+## expected ("<build> <runtime>"), otherwise what happened instead.
+func _play(expected: String) -> String:
+	_remove(_game_file("played"))
+	OS.set_environment(NAME_VARIABLE, "played")
+	EditorInterface.play_custom_scene(SCENE)
+	if not EditorInterface.is_playing_scene():
+		return "no game was started. The build says: " + "\n".join(_plugin().call("error_lines"))
+	return await _wait_for_game("played", expected)
+
+
+func _wait_for_game(name: String, expected: String) -> String:
+	var path := _game_file(name)
+	if await _wait(func() -> bool: return FileAccess.get_file_as_string(path) == expected):
+		# The editor has loaded the build by now, when there was something to load.
+		await _wait(func() -> bool: return _plugin() != null)
+		return ""
+	return "the game says \"%s\", not \"%s\"" % [FileAccess.get_file_as_string(path), expected]
+
+
+func _stop() -> void:
+	if EditorInterface.is_playing_scene():
+		EditorInterface.stop_playing_scene()
+	await _wait(func() -> bool: return not EditorInterface.is_playing_scene())
+
+
+func _game_file(name: String) -> String:
+	return "user://play_test_%s.txt" % name
+
+
+## The build plugin, which the editor makes of the C# class by itself: a new one after each load.
+func _plugin() -> Node:
+	var found := root.find_children("*", "CSharpBuildPlugin", true, false)
+	return found[0] if found.size() == 1 else null
+
+
+func _load_count() -> int:
+	return ClassDB.class_call_static("ReloadProbe", "load_count") if ClassDB.class_exists("ReloadProbe") else -1
+
+
+## The value of a key in a "key = value" file of the addon.
+func _setting(file: String, key: String) -> String:
+	var value := ""
+	for line in FileAccess.get_file_as_string(file).split("\n"):
+		line = line.strip_edges()
+		if not line.begins_with(";") and not line.begins_with("#") and line.get_slice("=", 0).strip_edges() == key:
+			value = line.get_slice("=", 1).strip_edges()
+	return value
+
+
+## The loader this editor runs: the native library notes it as "<process id>|<path>".
+func _loader_of_the_editor() -> String:
+	var mark := OS.get_environment("GODOT_IL2X_LOADER")
+	if mark.get_slice("|", 0) != str(OS.get_process_id()):
+		return ""
+	return mark.get_slice("|", 1).replace("\\", "/")
+
+
+## How many copies of a loader there are to run: one for each loader that a program runs.
+func _copies_of_the_loader() -> int:
+	var count := 0
+	for folder in DirAccess.get_directories_at(RUN_FOLDER):
+		if folder.begins_with("loader-"):
+			count += 1
+	return count
+
+
+## The files a running program uses, with the times they were written.
+func _file_times() -> String:
+	var times := PackedStringArray()
+	var assembly := _setting(GAME_SETTINGS, "dotnet_assembly").replace("\\", "/")
+	for path in [LOADER, IL2X_GAME, ProjectSettings.globalize_path("res://addons/godot_il2x/bin").path_join(assembly).simplify_path()]:
+		times.append("%s %d" % [path.get_file(), FileAccess.get_modified_time(path)])
+	return ", ".join(times)
+
+
+func _contains(bytes: PackedByteArray, part: PackedByteArray) -> bool:
+	return bytes.hex_encode().contains(part.hex_encode())
+
+
+## Removes what a build writes: what "dotnet clean" removes, then the folders themselves.
+## Empty when all of it could be removed, otherwise what could not.
+func _clean() -> String:
+	var project := ""
+	for file in DirAccess.get_files_at("res://"):
+		if file.ends_with(".csproj"):
+			project = ProjectSettings.globalize_path("res://" + file)
+	for configuration in ["Debug", "Release"]:
+		OS.execute("dotnet", ["clean", project, "-c", configuration, "-nologo", "-v:q"], [], true)
+	var left := PackedStringArray()
+	var folders := ["res://.godot/godot_il2x/obj", "res://.godot/godot_il2x/bin", "res://addons/godot_il2x/managed/GodotIL2X.Loader/obj/Release"]
+	var files := [LOADER, LOADER_CONFIG, GAME_SETTINGS]
+	if _runtime == "il2x":
+		folders.append("res://.godot/godot_il2x/il2x")
+		files.append(IL2X_GAME)
+	for folder: String in folders:
+		_remove_folder(folder, left)
+	for file: String in files:
+		_remove(file)
+		if FileAccess.file_exists(file):
+			left.append(file)
+	return ", ".join(left)
+
+
+## Removes a folder that a build made, with everything in it.
+func _remove_folder(folder: String, left: PackedStringArray) -> void:
+	if not folder.contains("godot_il2x") or not DirAccess.dir_exists_absolute(folder):
+		return
+	var access := DirAccess.open(folder)
+	access.include_hidden = true
+	for file in access.get_files():
+		if access.remove(file) != OK:
+			left.append(folder.path_join(file))
+	for inner in access.get_directories():
+		_remove_folder(folder.path_join(inner), left)
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(folder))
+
+
+func _write(path: String, text: String) -> void:
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_string(text)
+	file.close()
+
+
+func _remove(path: String) -> void:
+	if FileAccess.file_exists(path):
+		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+
+func _remove_files() -> void:
+	for path in [SOURCE, SOURCE + ".uid", SCENE, _game_file("played"), _game_file("outside")]:
+		_remove(path)
+
+
+## What the editor's help shows for a class: the text of its page, without the marks.
+func _help_text(class_name_: String) -> String:
+	var editor := EditorInterface.get_script_editor()
+	if Engine.get_process_frames() % 30 == 1:
+		editor.goto_help("class_name:" + class_name_)
+	for help in editor.find_children("*", "EditorHelp", true, false):
+		for label in help.find_children("*", "RichTextLabel", true, false):
+			var text: String = label.get_parsed_text()
+			if text.contains(class_name_):
+				return text
+	return ""

@@ -1,0 +1,16 @@
+<Project>
+
+  <!-- For the addon's own C# projects below this folder (not for the game's project).
+
+       The .NET SDK writes the git commit of the folder into every assembly: into its
+       version text and, with the debug symbols, into the assembly itself. So each new
+       commit would compile the loader, the bindings and the source generators again,
+       though their source is the same. With these properties what is built depends on
+       the source alone. -->
+  <PropertyGroup>
+    <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+    <EnableSourceLink>false</EnableSourceLink>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+  </PropertyGroup>
+
+</Project>

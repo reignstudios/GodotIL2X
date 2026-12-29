@@ -76,6 +76,148 @@ char *gdil2x_platform_read_text_file(const pchar *p_path) {
 	return text;
 }
 
+void *gdil2x_platform_read_file(const pchar *p_path, size_t *r_size) {
+	FILE *file = NULL;
+	if (_wfopen_s(&file, p_path, L"rb") != 0 || file == NULL) {
+		return NULL;
+	}
+	void *bytes = NULL;
+	if (fseek(file, 0, SEEK_END) == 0) {
+		long size = ftell(file);
+		if (size >= 0 && fseek(file, 0, SEEK_SET) == 0) {
+			bytes = malloc((size_t)size + 1);
+			if (bytes != NULL) {
+				*r_size = fread(bytes, 1, (size_t)size, file);
+			}
+		}
+	}
+	fclose(file);
+	return bytes;
+}
+
+static bool dir_exists(const pchar *p_path) {
+	DWORD attributes = GetFileAttributesW(p_path);
+	return attributes != INVALID_FILE_ATTRIBUTES && (attributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+}
+
+bool gdil2x_platform_make_dir(const pchar *p_path) {
+	if (dir_exists(p_path)) {
+		return true;
+	}
+	wchar_t above[GDIL2X_PATH_MAX];
+	size_t length = wcslen(p_path);
+	if (length >= GDIL2X_PATH_MAX) {
+		return false;
+	}
+	wcscpy_s(above, GDIL2X_PATH_MAX, p_path);
+	while (length > 0 && above[length - 1] != L'\\' && above[length - 1] != L'/') {
+		length--;
+	}
+	/* "C:\" and "\" have nothing above them. */
+	if (length > 1 && above[length - 2] != L':') {
+		above[length - 1] = L'\0';
+		if (!gdil2x_platform_make_dir(above)) {
+			return false;
+		}
+	}
+	return CreateDirectoryW(p_path, NULL) || GetLastError() == ERROR_ALREADY_EXISTS;
+}
+
+static bool file_size(const pchar *p_path, ULONGLONG *r_size) {
+	WIN32_FILE_ATTRIBUTE_DATA data;
+	if (!GetFileAttributesExW(p_path, GetFileExInfoStandard, &data) || (data.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+		return false;
+	}
+	*r_size = ((ULONGLONG)data.nFileSizeHigh << 32) | data.nFileSizeLow;
+	return true;
+}
+
+bool gdil2x_platform_copy_file(const pchar *p_from, const pchar *p_to) {
+	ULONGLONG from_size = 0;
+	ULONGLONG to_size = 0;
+	if (!file_size(p_from, &from_size)) {
+		return false;
+	}
+	if (file_size(p_to, &to_size) && to_size == from_size) {
+		return true;
+	}
+	/* Under a name of this process first, then renamed: no program ever sees half a file. */
+	wchar_t temporary[GDIL2X_PATH_MAX];
+	if (swprintf_s(temporary, GDIL2X_PATH_MAX, L"%ls.%lu.tmp", p_to, (unsigned long)GetCurrentProcessId()) < 0) {
+		return false;
+	}
+	if (CopyFileW(p_from, temporary, FALSE) && MoveFileExW(temporary, p_to, MOVEFILE_REPLACE_EXISTING)) {
+		return true;
+	}
+	DeleteFileW(temporary);
+	/* Another program made the same copy in the same moment. */
+	return file_size(p_to, &to_size) && to_size == from_size;
+}
+
+/* Deletes the files of a folder whose names end (p_libraries) or do not end in ".dll".
+ * False when one of them could not be deleted. */
+static bool delete_files(const wchar_t *p_folder, bool p_libraries) {
+	wchar_t path[GDIL2X_PATH_MAX];
+	WIN32_FIND_DATAW found;
+	if (swprintf_s(path, GDIL2X_PATH_MAX, L"%ls\\*", p_folder) < 0) {
+		return false;
+	}
+	HANDLE search = FindFirstFileW(path, &found);
+	if (search == INVALID_HANDLE_VALUE) {
+		return true;
+	}
+	bool deleted = true;
+	do {
+		if ((found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0) {
+			continue;
+		}
+		size_t length = wcslen(found.cFileName);
+		bool library = length > 4 && _wcsicmp(found.cFileName + length - 4, L".dll") == 0;
+		if (library != p_libraries) {
+			continue;
+		}
+		if (swprintf_s(path, GDIL2X_PATH_MAX, L"%ls\\%ls", p_folder, found.cFileName) < 0 || !DeleteFileW(path)) {
+			deleted = false;
+		}
+	} while (deleted && FindNextFileW(search, &found));
+	FindClose(search);
+	return deleted;
+}
+
+void gdil2x_platform_remove_folders(const pchar *p_parent, const pchar *p_prefix, const pchar *p_keep) {
+	wchar_t path[GDIL2X_PATH_MAX];
+	WIN32_FIND_DATAW found;
+	if (swprintf_s(path, GDIL2X_PATH_MAX, L"%ls\\%ls*", p_parent, p_prefix) < 0) {
+		return;
+	}
+	HANDLE search = FindFirstFileW(path, &found);
+	if (search == INVALID_HANDLE_VALUE) {
+		return;
+	}
+	FILETIME now_time;
+	GetSystemTimeAsFileTime(&now_time);
+	ULONGLONG now = ((ULONGLONG)now_time.dwHighDateTime << 32) | now_time.dwLowDateTime;
+	do {
+		if ((found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) == 0 || _wcsicmp(found.cFileName, p_keep) == 0) {
+			continue;
+		}
+		ULONGLONG made = ((ULONGLONG)found.ftCreationTime.dwHighDateTime << 32) | found.ftCreationTime.dwLowDateTime;
+		/* In units of 100 nanoseconds. */
+		if (now < made + 60ull * 10000000ull) {
+			continue;
+		}
+		if (swprintf_s(path, GDIL2X_PATH_MAX, L"%ls\\%ls", p_parent, found.cFileName) < 0) {
+			continue;
+		}
+		/* The libraries first: a program that runs one has it open, and it cannot be
+		 * deleted. The folder then stays whole, with the other files that program may read. */
+		if (delete_files(path, true) && delete_files(path, false)) {
+			RemoveDirectoryW(path);
+		}
+	} while (FindNextFileW(search, &found));
+	FindClose(search);
+}
+
 bool gdil2x_platform_getenv(const char *p_name, char *r_value, size_t p_capacity) {
 	wchar_t name[128];
 	wchar_t value[GDIL2X_PATH_MAX];
@@ -102,11 +244,15 @@ void gdil2x_platform_setenv_default(const char *p_name, const char *p_value) {
 
 void gdil2x_platform_setenv(const char *p_name, const char *p_value) {
 	wchar_t name[128];
-	wchar_t value[128];
-	if (MultiByteToWideChar(CP_UTF8, 0, p_name, -1, name, 128) == 0 || MultiByteToWideChar(CP_UTF8, 0, p_value, -1, value, 128) == 0) {
+	wchar_t value[GDIL2X_PATH_MAX];
+	if (MultiByteToWideChar(CP_UTF8, 0, p_name, -1, name, 128) == 0 || MultiByteToWideChar(CP_UTF8, 0, p_value, -1, value, GDIL2X_PATH_MAX) == 0) {
 		return;
 	}
 	SetEnvironmentVariableW(name, value);
+}
+
+unsigned long gdil2x_platform_process_id(void) {
+	return (unsigned long)GetCurrentProcessId();
 }
 
 bool gdil2x_platform_path_from_utf8(const char *p_utf8, pchar *r_path, size_t p_capacity) {

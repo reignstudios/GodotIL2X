@@ -29,6 +29,9 @@ public static class CSharpBuild
     private const string GameSettingsFile = AddonFolder + "bin/godot_il2x_game.cfg";
     private const string PublishScript = AddonFolder + "tools/publish.ps1";
     private const string Il2xGameLibrary = AddonFolder + "bin/godot_il2x_game.dll";
+    private const string LoaderFile = AddonFolder + "bin/GodotIL2X.Loader.dll";
+    // Where the native library notes which loader this process runs: "<process id>|<path>".
+    private const string LoaderMark = "GODOT_IL2X_LOADER";
     private const string PublishedStamp = "res://.godot/godot_il2x/il2x/published.txt";
 
     /// <summary>The name of the editor's setting for the place of the IL2X compiler.</summary>
@@ -70,6 +73,32 @@ public static class CSharpBuild
         }
         string path = Resolve(ProjectSettings.GlobalizePath(AddonFolder + "bin"), relative);
         return FileAccess.FileExists(path) ? path + "|" + FileAccess.GetModifiedTime(path) : "";
+    }
+
+    /// <summary>
+    /// True when the loader of the addon (GodotIL2X.Loader.dll) is another one than this editor
+    /// runs. .NET keeps the loader it started with for as long as the editor runs (the editor
+    /// runs a copy of the file, so a build can write a new one), and only a restart takes the
+    /// new one. A game that is played takes the new one at once.
+    /// </summary>
+    public static bool LoaderChanged()
+    {
+        string mark = OS.GetEnvironment(LoaderMark);
+        int bar = mark.IndexOf('|');
+        if (bar < 0 || mark.Substring(0, bar) != OS.GetProcessId().ToString())
+        {
+            // The editor is not on .NET, or the mark is the one of the program that started this one.
+            return false;
+        }
+        string running = mark.Substring(bar + 1).Replace('\\', '/');
+        string built = ProjectSettings.GlobalizePath(LoaderFile);
+        if (!FileAccess.FileExists(running) || !FileAccess.FileExists(built))
+        {
+            return false;
+        }
+        byte[] a = FileAccess.GetFileAsBytes(running);
+        byte[] b = FileAccess.GetFileAsBytes(built);
+        return !a.AsSpan().SequenceEqual(b);
     }
 
     /// <summary>A path that is relative to a folder (or absolute), without ".." in it.</summary>
@@ -507,9 +536,17 @@ public partial class CSharpBuildPlugin : EditorPlugin
         if (succeeded)
         {
             TakeBuild();
+            if (CSharpBuild.LoaderChanged())
+            {
+                GD.Print("C#: the build wrote a new loader (addons/godot_il2x/bin/GodotIL2X.Loader.dll), as after an update of the addon. This editor keeps running the loader it started with: restart the editor to use the new one. The game uses the new one already.");
+            }
         }
         return succeeded;
     }
+
+    /// <summary>True when the loader of the addon is another one than this editor runs: see <see cref="CSharpBuild.LoaderChanged"/>.</summary>
+    [Export]
+    public bool LoaderChanged() => CSharpBuild.LoaderChanged();
 
     /// <summary>The errors of the last build as the panel lists them, one line each.</summary>
     [Export]

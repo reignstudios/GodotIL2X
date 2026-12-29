@@ -23,6 +23,15 @@ compared with tests/editor/reload_expected.txt. The editor is on .NET; -Runtime
 names the runtime of the game, and with il2x every build of the test is a publish
 with IL2X (the environment variable IL2X names the compiler).
 
+With -Play it runs the play test: the editor, headless, with the script
+tests/editor/play_test.gd, which plays a scene again and again as the Play button does
+(the editor builds, then starts the game as a program of its own): with a new script,
+with nothing changed, with a changed script, while earlier games still run, after the
+source of the addon's loader changed, after everything a build writes was removed, and
+on the other runtime and back. Its lines start with PASS, FAIL or PLAYTEST and are
+compared with tests/editor/play_expected.txt. -Runtime names the runtime of the game;
+the environment variable IL2X names the IL2X compiler, which the test needs either way.
+
 With -Stress it runs the long run instead (tests/stress/stress.tscn): thousands of
 nodes and resources made and freed over 3000 frames, with forced collections. It
 prints what it counted, and fails when a check of the scene fails or when Godot
@@ -41,6 +50,9 @@ tests/run.ps1 -Godot <godot console executable> -Editor
 tests/run.ps1 -Godot <godot console executable> -Reload
 
 .EXAMPLE
+tests/run.ps1 -Godot <godot console executable> -Play -Runtime il2x
+
+.EXAMPLE
 tests/run.ps1 -Exe export/il2x/GodotIL2X.exe -Stress
 #>
 param(
@@ -54,6 +66,8 @@ param(
     [switch]$Editor,
     # Runs the reload test (tests/editor/reload_test.gd in Godot's editor) instead of the self-test. Not with -Exe.
     [switch]$Reload,
+    # Runs the play test (tests/editor/play_test.gd in Godot's editor) instead of the self-test. Not with -Exe.
+    [switch]$Play,
     # Runs the long run (tests/stress/stress.tscn) instead of the self-test.
     [switch]$Stress,
     # Writes the lines of this run to the file of expected lines instead of comparing. Look at the diff before committing.
@@ -66,15 +80,23 @@ $expectedPath = Join-Path $PSScriptRoot 'expected.txt'
 $linePattern = '^(PASS |FAIL |SELFTEST )'
 $title = 'SELFTEST'
 
-if ($Editor -or $Reload) {
+if ($Editor -or $Reload -or $Play) {
     if ($Exe -or -not $Godot) {
-        throw 'The editor test and the reload test need the Godot editor: pass -Godot <path of the Godot console executable> or set the environment variable GODOT, and no -Exe.'
+        throw 'The editor test, the reload test and the play test need the Godot editor: pass -Godot <path of the Godot console executable> or set the environment variable GODOT, and no -Exe.'
     }
-    if ($Editor -and $Reload) {
-        throw '-Editor and -Reload are two different runs.'
+    if (@($Editor, $Reload, $Play | Where-Object { $_ }).Count -gt 1) {
+        throw '-Editor, -Reload and -Play are different runs.'
     }
     $program = $Godot
-    if ($Reload) {
+    if ($Play) {
+        if (-not $env:IL2X) {
+            throw 'The play test also plays the game on IL2X: set the environment variable IL2X to the path of the IL2X compiler.'
+        }
+        $arguments = @('--headless', '--editor', '--path', $projectDir, '--script', 'res://tests/editor/play_test.gd')
+        $expectedPath = Join-Path $PSScriptRoot 'editor/play_expected.txt'
+        $linePattern = '^(PASS |FAIL |PLAYTEST )'
+        $title = 'PLAYTEST'
+    } elseif ($Reload) {
         $arguments = @('--headless', '--editor', '--path', $projectDir, '--script', 'res://tests/editor/reload_test.gd')
         $expectedPath = Join-Path $PSScriptRoot 'editor/reload_expected.txt'
         $linePattern = '^(PASS |FAIL |RELOADTEST )'
@@ -107,8 +129,8 @@ if ($Runtime) {
 }
 
 if ($Stress) {
-    if ($Editor -or $Reload) {
-        throw '-Stress is a run of its own: not with -Editor or -Reload.'
+    if ($Editor -or $Reload -or $Play) {
+        throw '-Stress is a run of its own: not with -Editor, -Reload or -Play.'
     }
     # The user argument --stress makes the main scene start the long run (an exported game
     # takes no scene on its command line); --verbose makes Godot name what is left at the end.

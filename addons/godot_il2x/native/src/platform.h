@@ -32,6 +32,21 @@ bool gdil2x_platform_file_exists(const pchar *p_path);
 /* Whole file as a NUL-terminated buffer the caller frees with free(), or NULL. */
 char *gdil2x_platform_read_text_file(const pchar *p_path);
 
+/* Whole file as it is, in a buffer the caller frees with free(), or NULL. */
+void *gdil2x_platform_read_file(const pchar *p_path, size_t *r_size);
+
+/* Makes a folder, and the folders above it that are missing. True when it is there. */
+bool gdil2x_platform_make_dir(const pchar *p_path);
+
+/* Puts a copy of a file at p_to. Nothing is written when a file of the same size is there
+ * already. The copy appears whole or not at all, also when two programs make it at once. */
+bool gdil2x_platform_copy_file(const pchar *p_from, const pchar *p_to);
+
+/* Removes the folders in p_parent whose names start with p_prefix, with the files in them,
+ * except the one named p_keep. A folder stays when a program has a library of it open,
+ * and when it was made in the last minute (another program may be about to use it). */
+void gdil2x_platform_remove_folders(const pchar *p_parent, const pchar *p_prefix, const pchar *p_keep);
+
 /* Value of an environment variable as UTF-8. False when it is not set or empty. */
 bool gdil2x_platform_getenv(const char *p_name, char *r_value, size_t p_capacity);
 
@@ -39,6 +54,9 @@ bool gdil2x_platform_getenv(const char *p_name, char *r_value, size_t p_capacity
 void gdil2x_platform_setenv_default(const char *p_name, const char *p_value);
 /* Gives an environment variable of this process a value. */
 void gdil2x_platform_setenv(const char *p_name, const char *p_value);
+
+/* A number that no other running process has. */
+unsigned long gdil2x_platform_process_id(void);
 
 bool gdil2x_platform_path_from_utf8(const char *p_utf8, pchar *r_path, size_t p_capacity);
 bool gdil2x_platform_path_to_utf8(const pchar *p_path, char *r_utf8, size_t p_capacity);

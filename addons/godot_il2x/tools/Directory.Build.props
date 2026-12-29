@@ -1,0 +1,6 @@
+<Project>
+
+  <!-- The tools are built like the addon's other C# projects. -->
+  <Import Project="$(MSBuildThisFileDirectory)..\managed\Directory.Build.props" />
+
+</Project>

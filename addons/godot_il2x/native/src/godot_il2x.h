@@ -29,6 +29,20 @@ void gdil2x_config_free(void);
 /* Folder that holds this library, set before a runtime is started. */
 const pchar *gdil2x_library_dir(void);
 
+/* Copies of files of the C# side to run, in a project: a build can then write the files
+ * themselves while a program runs them (see run_copy.c). p_kind names what the files are
+ * ("loader"); r_copies gets the path of the copy of each file. False when this is not a
+ * project, or a copy could not be made: the files are then run where they are. */
+bool gdil2x_run_copy(const char *p_kind, const pchar *const *p_sources, int p_count, pchar (*r_copies)[GDIL2X_PATH_MAX]);
+
+/* A note of this process to itself that outlives this library: the editor unloads the
+ * library and loads it again after each build, and what a runtime did to the process
+ * stays. It is an environment variable, with the number of the process in it, because a
+ * game the editor starts gets the editor's variables and is another process. */
+void gdil2x_mark_set(const char *p_name, const char *p_value);
+/* False when this process has not set the mark. */
+bool gdil2x_mark_get(const char *p_name, char *r_value, size_t p_capacity);
+
 /* True inside Godot's editor (also when it only imports or exports), false in a game. */
 bool gdil2x_in_editor(void);
 

@@ -192,6 +192,7 @@ Opening a script from the editor follows Editor Settings > Text Editor > Externa
 - **A build that fails stops Play.** The errors are listed in the panel "C# Build" at the bottom of the editor, with file, line and column, and printed in the Output panel. A double click on one opens the file at that line (in the external editor of Editor Settings > Text Editor > External, if one is set).
 - **Project > Tools > "C#: Build"** builds without playing.
 - **A build made elsewhere** (`dotnet build` in a terminal, a build in your code editor) is taken when the editor's window gets the focus again.
+- **A build never waits for a program to close.** You can build while the editor is open and while a game still runs: both run copies of the files a build writes (kept in `.godot/godot_il2x/run/`), so a game that runs goes on with the code it started with.
 
 **After a build the editor loads the new C# code by itself, without a restart.** A script or class you just wrote is there: it can be attached or added, the inspector shows its exported properties, and the help has its doc comments. For what was open already:
 
@@ -354,7 +355,7 @@ Code written for Godot's C# mostly reads the same here: the classes, methods, pr
 - **Windows x64 only.** macOS, Linux and the web are planned, in that order.
 - **Two changes need a restart of the editor**: another base class for a class that exists, and `[Tool]` added or removed. Everything else is loaded after a build.
 - **Each build the editor loads leaves memory behind until the editor is closed**: 13 KB for a C# class on average (Godot keeps the old table of a class that is registered again), 2.3 MB a build for the 180 classes of the test project. An editor that is closed in the same moment it loads a build can crash while closing (Godot is still making its help pages); nothing is lost by it.
-- **After an update of the addon, close the editor and build once in a terminal** (`dotnet build`): the editor holds the addon's loader file open, and a build that has to write it fails with "The file is locked by Godot Engine".
+- **After an update of the addon, restart the editor once.** The build and the game work at once; the editor itself goes on with the part of the addon it started with (the loader), and says so in the Output panel after a build.
 - **The signal dock of the editor cannot write a new C# method** for a connection: write the method, mark it `[Export]`, build, and pick it.
 - **No hook in Godot's export dialog**: a game is exported with the command.
 - **No debugger setup is provided**, and attaching a .NET debugger to the Godot process is not tested. Under IL2X the game is native code.

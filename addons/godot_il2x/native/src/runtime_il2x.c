@@ -11,6 +11,7 @@
 #include "godot_il2x.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #ifdef _WIN32
 #define IL2X_CALL __cdecl
@@ -53,10 +54,9 @@ static void run_program(void *p_userdata) {
 static bool il2x_start(void) {
 	/* The editor loaded this library again (it does that when the file changed). The game
 	 * library of IL2X is still in the process, and its program has ended: it cannot be
-	 * started a second time. The mark is an environment variable of this process, because
-	 * nothing of this library outlives its unloading. */
+	 * started a second time. */
 	char started[8];
-	if (gdil2x_platform_getenv(STARTED_MARK, started, sizeof(started))) {
+	if (gdil2x_mark_get(STARTED_MARK, started, sizeof(started))) {
 		gdil2x_error("GodotIL2X: the C# code runs on IL2X in this editor, and IL2X cannot load it a second time. No C# class is available until the editor is restarted.");
 		return false;
 	}
@@ -85,6 +85,15 @@ static bool il2x_start(void) {
 		return false;
 	}
 
+	/* The system keeps the file of a library open while a program runs it. In a project
+	 * the game runs a copy, so that the next publish can write the game library while a
+	 * game still runs (see run_copy.c). */
+	const pchar *sources[1] = { game_path };
+	pchar copies[1][GDIL2X_PATH_MAX];
+	if (gdil2x_run_copy("game", sources, 1, copies)) {
+		memcpy(game_path, copies[0], sizeof(game_path));
+	}
+
 	/* The library is never unloaded: IL2X has no code for that. */
 	void *library = gdil2x_platform_load_library(game_path);
 	if (library == NULL) {
@@ -109,7 +118,7 @@ static bool il2x_start(void) {
 	switch (gdil2x_platform_worker_wait_ready(s_worker, START_TIMEOUT_MS)) {
 		case GDIL2X_WAIT_READY:
 			s_running = true;
-			gdil2x_platform_setenv(STARTED_MARK, "1");
+			gdil2x_mark_set(STARTED_MARK, "1");
 			return true;
 		case GDIL2X_WAIT_ENDED:
 			gdil2x_error("GodotIL2X: the Main of the game's IL2X library returned %d without reporting that it runs. No C# class is available. The game's Main must call Godot.NativeInterop.ExtensionMain.ProgramMain; remove a Main of your own, or call it from there.", s_main_result);

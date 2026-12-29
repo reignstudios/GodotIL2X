@@ -24,6 +24,12 @@ typedef void *(CORECLR_DELEGATE_CALLTYPE *loader_load_game_fn)(const char *p_ass
 #define LOADER_TYPE PSTR("GodotIL2X.Loader.Entry, GodotIL2X.Loader")
 #define LOADER_METHOD PSTR("LoadGame")
 
+/* The loader this process runs (a mark of the process, see gdil2x_mark_set). .NET keeps
+ * the loader for the life of the process, so a later start takes the same file, also when
+ * a build has written another loader since. The C# build of the editor reads the mark to
+ * say that the editor has to be restarted for a new loader. */
+#define LOADER_MARK "GODOT_IL2X_LOADER"
+
 #define BUILD_HINT "Build the C# project first: run \"dotnet build\" in the project folder."
 
 static GDExtensionInitializationFunction s_entry = NULL;
@@ -54,15 +60,33 @@ static bool dotnet_start(void) {
 	char utf8[GDIL2X_PATH_MAX * 3];
 
 	/* 1. The files that must be there before .NET is started at all. */
-	if (!gdil2x_platform_resolve_path(library_dir, LOADER_ASSEMBLY, loader_path, GDIL2X_PATH_MAX) ||
-			!gdil2x_platform_resolve_path(library_dir, LOADER_CONFIG, config_path, GDIL2X_PATH_MAX)) {
-		gdil2x_error("GodotIL2X: the path of the library is too long.");
-		return false;
+	bool loader_runs = false;
+	if (gdil2x_mark_get(LOADER_MARK, utf8, sizeof(utf8))) {
+		/* .NET runs in this process already, with this loader. */
+		loader_runs = gdil2x_platform_path_from_utf8(utf8, loader_path, GDIL2X_PATH_MAX) &&
+				gdil2x_platform_resolve_path(loader_path, PSTR("../") LOADER_CONFIG, config_path, GDIL2X_PATH_MAX) &&
+				gdil2x_platform_file_exists(loader_path) && gdil2x_platform_file_exists(config_path);
 	}
-	if (!gdil2x_platform_file_exists(loader_path) || !gdil2x_platform_file_exists(config_path)) {
-		to_utf8(loader_path, utf8, sizeof(utf8));
-		gdil2x_error("GodotIL2X: the C# loader is not built (%s). No C# class is available. " BUILD_HINT, utf8);
-		return false;
+	if (!loader_runs) {
+		if (!gdil2x_platform_resolve_path(library_dir, LOADER_ASSEMBLY, loader_path, GDIL2X_PATH_MAX) ||
+				!gdil2x_platform_resolve_path(library_dir, LOADER_CONFIG, config_path, GDIL2X_PATH_MAX)) {
+			gdil2x_error("GodotIL2X: the path of the library is too long.");
+			return false;
+		}
+		if (!gdil2x_platform_file_exists(loader_path) || !gdil2x_platform_file_exists(config_path)) {
+			to_utf8(loader_path, utf8, sizeof(utf8));
+			gdil2x_error("GodotIL2X: the C# loader is not built (%s). No C# class is available. " BUILD_HINT, utf8);
+			return false;
+		}
+		/* .NET keeps the loader's file open for as long as the process runs. In a project
+		 * it gets a copy, so that a build can write the loader while the editor or a game
+		 * runs (see run_copy.c). */
+		const pchar *sources[2] = { loader_path, config_path };
+		pchar copies[2][GDIL2X_PATH_MAX];
+		if (gdil2x_run_copy("loader", sources, 2, copies)) {
+			memcpy(loader_path, copies[0], sizeof(loader_path));
+			memcpy(config_path, copies[1], sizeof(config_path));
+		}
 	}
 
 	const char *game_assembly = gdil2x_config_get("dotnet_assembly");
@@ -136,6 +160,9 @@ static bool dotnet_start(void) {
 		gdil2x_error("GodotIL2X: .NET 10 could not be started (error 0x%08X). No C# class is available. Is the .NET 10 runtime installed?\n%s", (unsigned int)result, s_host_errors);
 		return false;
 	}
+	char loader_utf8[GDIL2X_PATH_MAX * 3];
+	to_utf8(loader_path, loader_utf8, sizeof(loader_utf8));
+	gdil2x_mark_set(LOADER_MARK, loader_utf8);
 
 	/* 4. The loader loads the game and hands back its entry method. */
 	char error[2048];
