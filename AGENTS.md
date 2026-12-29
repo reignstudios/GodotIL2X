@@ -96,3 +96,13 @@ All commands run from the root of this repository, in PowerShell. `<godot>` is t
    ```
 
 The native library reads `addons/godot_il2x/godot_il2x.cfg` (`runtime = dotnet`); the environment variable `GODOT_IL2X_RUNTIME` overrides it. When .NET 10 or the game's assembly is missing, Godot prints an error and keeps running without the C# classes.
+
+## Building for IL2X
+
+`<il2x>` is the IL2X compiler (`il2x.exe`). The game is a program built as a library: IL2X keeps `Main`, and the native library runs it on a thread of its own (see `ExtensionMain.ProgramMain`).
+
+```text
+<il2x> publish GodotIL2X.csproj --output-type library --compiler msvc --strict -o .godot/godot_il2x/il2x/msvc
+```
+
+The collector is PortableGC, IL2X's default. The game library is `.godot/godot_il2x/il2x/msvc/c/bin/msvc/GodotIL2X.dll`; it exports `IL2X_Main`, `IL2X_Shutdown` and `godot_il2x_init`. The command builds the C# project in `Release` first, so `godot_il2x_game.cfg` then names the `Release` assembly for the .NET runtime.

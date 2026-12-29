@@ -1,6 +1,8 @@
 using System;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Threading;
 
 namespace Godot.NativeInterop;
 
@@ -71,11 +73,29 @@ public static unsafe class ExtensionMain
     }
 
     /// <summary>
-    /// The body of the game's <c>Main</c>. .NET never calls it: the game's
-    /// assembly is loaded as a library there.
+    /// The body of the game's <c>Main</c>. It runs no game code.
+    ///
+    /// Under IL2X the game is a program built as a library, and Godot may call into
+    /// it only while its <c>Main</c> runs. The native library starts <c>Main</c> on a
+    /// thread of its own and passes the address of a function as the first argument,
+    /// as decimal text. <c>Main</c> calls that function to say that it runs, and then
+    /// waits until the native library asks the program to end.
+    ///
+    /// With no argument it returns at once. .NET never calls it: the game's assembly
+    /// is loaded as a library there.
     /// </summary>
     public static int ProgramMain(string[] arguments)
     {
+        if (arguments == null || arguments.Length == 0)
+        {
+            return 0;
+        }
+        var ready = (delegate* unmanaged[Cdecl]<void>)(nint)ulong.Parse(arguments[0], CultureInfo.InvariantCulture);
+        ready();
+        while (!Environment.HasShutdownStarted)
+        {
+            Thread.Sleep(10);
+        }
         return 0;
     }
 
