@@ -80,12 +80,13 @@ if ($Stress) {
     if ($Editor) {
         throw '-Stress and -Editor are two different runs.'
     }
-    # The scene is the one argument; --verbose makes Godot name what is left at the end.
+    # The user argument --stress makes the main scene start the long run (an exported game
+    # takes no scene on its command line); --verbose makes Godot name what is left at the end.
     # The scene ends itself after 3000 frames; --quit-after ends a run in which it could not start.
     if ($Exe) {
-        $arguments = @('--headless', '--verbose', '--quit-after', '6000', 'res://tests/stress/stress.tscn')
+        $arguments = @('--headless', '--verbose', '--quit-after', '6000', '--', '--stress')
     } else {
-        $arguments = @('--headless', '--verbose', '--quit-after', '6000', '--path', $projectDir, 'res://tests/stress/stress.tscn')
+        $arguments = @('--headless', '--verbose', '--quit-after', '6000', '--path', $projectDir, '--', '--stress')
     }
     try {
         # With the error output, where Godot reports what was left behind.

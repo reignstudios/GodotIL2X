@@ -12,6 +12,10 @@ extends Node3D
 ##
 ## tests/expected.txt holds the lines a correct run prints; tests/run.ps1
 ## runs the game and compares.
+##
+## With the user argument --stress it starts the long run instead, which is a
+## scene of its own (tests/stress/stress.tscn). An exported game takes no scene
+## on its command line, so this is how the long run starts there.
 
 ## The test scenes, in the order they run. A new test scene is added here.
 const TESTS: Array[String] = [
@@ -36,6 +40,9 @@ const TESTS: Array[String] = [
 	"res://tests/menu/menu_test.tscn",
 ]
 
+## The long run, which the user argument --stress starts.
+const STRESS := "res://tests/stress/stress.tscn"
+
 ## A scene that has not finished after this many frames, and this much time, has failed.
 ## Both, because without a window a frame takes no time, and a test that waits for a
 ## timer or for another thread needs real time.
@@ -51,6 +58,10 @@ var _failed := 0
 
 
 func _ready() -> void:
+	if OS.get_cmdline_user_args().has("--stress"):
+		set_process(false)
+		get_tree().change_scene_to_file.call_deferred(STRESS)
+		return
 	if not OS.get_cmdline_user_args().has("--selftest"):
 		set_process(false)
 		return
