@@ -46,7 +46,8 @@ if ($Runtime) {
 }
 try {
     # The error output (Godot's errors, the deliberate exception of one test) goes to the console as it is.
-    $output = & $program @arguments
+    # Through a pipe, because PowerShell waits for a windowed program (an exported game) only then.
+    $output = @(& $program @arguments | ForEach-Object { $_ })
     $exitCode = $LASTEXITCODE
 } finally {
     $env:GODOT_IL2X_RUNTIME = $previousRuntime
