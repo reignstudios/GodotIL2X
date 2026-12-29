@@ -2820,4 +2820,16 @@ PASS car.brakes_to_a_stop
 PASS car.stays_where_it_stopped
 PASS car.reverses
 PASS car.rolls_out
-SELFTEST passed=2821 failed=0
+PASS menu.lists_the_scenes_of_the_runner
+PASS menu.starts_closed
+PASS menu.names
+PASS menu.chosen_is_a_signal
+PASS menu.summary
+PASS menu.viewer.runs_the_scene
+PASS menu.f1_opens
+PASS menu.button_chooses
+PASS menu.escape_closes
+PASS menu.tab_opens
+PASS menu.tab_closes
+PASS menu.viewer.shows_the_results
+SELFTEST passed=2833 failed=0

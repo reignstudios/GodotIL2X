@@ -41,7 +41,7 @@ One set of bindings serves every runtime, so the bindings and all generated code
 Steps 1 to 3 gave a rotating box on both runtimes, in the project and exported. The bindings grow in this order:
 
 - **Step 4 (done): the foundation.** `Variant`, reference counted objects and resources, singletons, Godot's global functions, the value types with their math, the whole API switched on, the test runner with its test scenes, and the box car as the main scene.
-- **Step 5:** `Array`, `Dictionary`, the packed arrays, `Callable`, signals (connect, declare in C#, emit, await), and a menu in the main scene that opens the test scenes.
+- **Step 5 (done): collections, callables and signals.** `Array`, `Dictionary`, the packed arrays, `Callable`, signals (events, `[Signal]`, `Signal`, await), and a menu in the main scene that opens the test scenes.
 - **Step 6: full class registration.** Exporting objects, resources, enums and arrays with hints and groups, C# methods and signals that GDScript can call, every virtual method, `[Tool]`, static methods and constants, `_Notification`, `_Get`/`_Set`/`_GetPropertyList`.
 - **Step 7: completion.** Whatever the generator still leaves out, down to nothing or a short list with reasons; the classes of the editor; `async`/`await` on Godot's main thread; the slow path of properties measured in step 3.
 
@@ -73,6 +73,7 @@ Not in these steps: reload in the editor without a restart, a hook in Godot's ex
 - **`GodotObject.ToString()`** gives what Godot's `str()` gives. A property whose setter the engine keeps to itself (`Control.Position`, `Control.Size`, the anchors) is set by its name.
 - **`CSharpRuntime.Name`** is `dotnet` or `il2x`. The native library answers the name `godot_il2x_runtime_name` in front of Godot's `get_proc_address`, so the entry method keeps its signature.
 - **Not yet:** of a C# class only its virtual methods, its signals and its exported properties of simple types reach Godot (step 6); the classes of the editor and methods that take a pointer to memory of the engine (step 7).
+- **What the generator leaves out** of Godot 4.8 (`skipped.txt`): 91 members of 985 classes, 16,437 methods and 441 signals. 62 take or return a pointer to memory of the engine (`void*`, `const uint8_t*`), 26 are properties whose getter is a method the engine keeps to itself, 2 are `GLTFAccessor.get_type` and its property `type` (the name `GetType` is taken in C#), and 1 is the global function `typeof` (`Variant.VariantType` gives the same). The 84 classes of the editor are left out as a whole.
 
 ## IL2X stays general
 
@@ -86,6 +87,12 @@ IL2X has nothing to do with Godot. Nothing Godot-specific goes into it, and its 
 - No fixed machine paths in committed files. The locations of Godot, `il2x` and other tools come from arguments or environment variables.
 - Do not kill processes you did not start, and do not install software.
 - Ask the owner before adding an option or changing a decision above.
+
+## The test scenes on screen
+
+In the main scene **Tab or F1** opens a menu of the test scenes (`car/TestMenu.cs`): the arrow keys choose, Enter or a click opens, Escape or Tab closes, and the game is paused while the menu is open. The menu is built in C# from Godot's UI nodes and hears of its buttons through their `pressed` signals; its own signal `scene_chosen` is declared with `[Signal]`. A chosen scene is shown by `tests/viewer/test_viewer.tscn` (`TestViewer.cs`): it runs the scene alone, as the runner does, and writes on screen how many checks passed and failed, with every failed line. **Escape there goes back to the car; Escape in the car ends the game.** A test scene needs nothing for this: the viewer reads the two properties the runner reads, and adds a camera and a light to a scene that has no camera.
+
+The test area `menu` checks the menu and the viewer without a person: it sends the keys as input events and presses a button through its signal.
 
 ## The self-test
 
@@ -104,7 +111,7 @@ tests/run.ps1 -Exe export/il2x/GodotIL2X.exe
 
 The environment variable `GODOT` works in place of `-Godot`. The first line of the run is `SELFTEST frame=60 rotation_y=0.983334`: the rotating box of step 1, now the first test scene. (The value is 59/60 because the scene's root is processed before its child `Box`.) Two tests throw an exception in C# on purpose, and one emits a signal with too few arguments, so two lines `ERROR: C# exception ... deliberate ...` and one `ERROR: Error calling from signal 'health_changed' ...` in the error output belong to a correct run.
 
-The test areas: `rotating_box`, `objects`, `exports`, `variant`, `resources`, `singletons`, `collections`, `packed`, `callables`, `signals`, `math`, `api` (a walk through classes of different corners of the API) and `car`.
+The test areas: `rotating_box`, `objects`, `exports`, `variant`, `resources`, `singletons`, `collections`, `packed`, `callables`, `signals`, `math`, `api` (a walk through classes of different corners of the API), `car` and `menu`.
 
 - **`math`** has C# compute a value and GDScript compute the same from the same inputs in the same run: `T("name", "<GDScript expression of a, b, c, d>", <C# value>, a, b, c, d)`. Numbers may differ by 0.0001 of the value (by 0.0001 below one); everything else has to be equal. So a new method of a value type gets its checks without a number written down.
 - **`car`** holds the keys through `Input` for fixed numbers of physics frames and compares where the car is with the place it had on .NET when the test was written, within one centimeter (the car's own arithmetic is C#, whose last digits may differ between runtimes). After a change to `car/Car.cs` or to the test, the lines `CarTest: ...` of a run give the new numbers for the constants in `tests/car/CarTest.cs`.
@@ -114,15 +121,15 @@ The runtime is the one of `addons/godot_il2x/godot_il2x.cfg` unless the environm
 ### Adding a test scene
 
 - A folder `tests/<area>/` with a scene `<area>_test.tscn` and the C# class of its root node, which derives from `TestCase` (`tests/TestCase.cs`): it names its area and makes its checks in `Run()` with `Check("name", condition)`. A test that needs several frames returns false from `FinishesInReady`, works in `_Process` and calls `Finish()`.
-- Add the scene to the list `TESTS` in `self_test.gd`.
+- Add the scene to the list `TESTS` in `self_test.gd`. The menu of the main scene reads the same list, so the scene shows up there by itself.
 - Run `tests/run.ps1 -Godot <godot> -Update`, which rewrites `tests/expected.txt`, read the diff, and run the test on the other runtime without `-Update`.
 - A check must never depend on a window, on timing or on stack traces, and its name must not contain a value that could differ between runtimes. A check that waits for the collector must hold with a collector that reads the stack conservatively (IL2X's PortableGC on a desktop can keep the object that was used last alive).
 
 ## Layout
 
-- `project.godot`, `main.tscn`, `self_test.gd`, `export_presets.cfg`: the test project. The main scene is a box car to drive (W/A/S/D or the arrow keys, Space brakes, Escape quits), with the C# runtime and the frames per second on screen.
-- `car/`: the car, its camera and the text on screen, all C#.
-- `tests/`: the test scenes, one folder per area of the bindings, with `TestCase.cs` (base class of their C# root nodes), `expected.txt` and `run.ps1`.
+- `project.godot`, `main.tscn`, `self_test.gd`, `export_presets.cfg`: the test project. The main scene is a box car to drive (W/A/S/D or the arrow keys, Space brakes, Tab or F1 opens the menu of test scenes, Escape quits), with the C# runtime and the frames per second on screen.
+- `car/`: the car, its camera, the text on screen and the menu of test scenes (`TestMenu.cs`), all C#.
+- `tests/`: the test scenes, one folder per area of the bindings, with `TestCase.cs` (base class of their C# root nodes), `expected.txt` and `run.ps1`. `tests/viewer/` is not a test: it is the scene that shows one test scene to a person.
 - `export/`: exported games, one folder per runtime (ignored by git).
 - `GodotIL2X.csproj`: the game assembly. It compiles every `.cs` file of the project outside `addons/godot_il2x/`.
 - `addons/godot_il2x/`: the extension. `native/` (C source and its build script), `managed/` (bindings, source generators, loader), `tools/` (the bindings generator, which the build of the bindings runs, and `publish.ps1`), `bin/` (built files, ignored by git), the `.gdextension` file, and `THIRD_PARTY_NOTICES.md` (the license notices of code that was ported; add to it when porting more).

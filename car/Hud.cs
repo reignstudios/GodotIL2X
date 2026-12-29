@@ -2,7 +2,7 @@ using Godot;
 
 /// <summary>
 /// The text on screen: which C# runtime runs the game, the frames per second and
-/// the keys. Escape ends the game.
+/// the keys. Escape ends the game. (The menu of test scenes is <see cref="TestMenu"/>.)
 /// </summary>
 public partial class Hud : Label
 {
@@ -37,6 +37,6 @@ public partial class Hud : Label
         {
             text += "\n" + ((int)Mathf.Round(Mathf.Abs(_car.Speed) * 3.6f)).ToString() + " km/h";
         }
-        Text = text + "\n\nW A S D or the arrow keys: drive\nSpace: brake\nEscape: quit";
+        Text = text + "\n\nW A S D or the arrow keys: drive\nSpace: brake\nTab or F1: test scenes\nEscape: quit";
     }
 }
