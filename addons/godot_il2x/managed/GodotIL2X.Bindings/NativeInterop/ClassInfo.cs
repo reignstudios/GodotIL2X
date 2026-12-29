@@ -1,0 +1,75 @@
+using System;
+using System.Collections.Generic;
+
+namespace Godot.NativeInterop;
+
+/// <summary>
+/// Calls one virtual method or one registered method of a C# node class, picked
+/// by a number the source generator gave it. Arguments and result are in
+/// Godot's pointer-call form: one address per value.
+/// </summary>
+public unsafe delegate void PtrCallDispatch(GodotObject instance, int index, void** arguments, void* result);
+
+/// <summary>
+/// What the bindings know about one Godot class: a class of the engine, or a C#
+/// class registered as a node type. Created once at init, in base-first order.
+/// </summary>
+public sealed class ClassInfo
+{
+    internal ClassInfo(string name, ClassInfo? baseClass)
+    {
+        Name = name;
+        Base = baseClass;
+        Depth = baseClass == null ? 0 : baseClass.Depth + 1;
+        EngineClass = this;
+    }
+
+    /// <summary>The class name as Godot knows it.</summary>
+    public string Name { get; }
+
+    public ClassInfo? Base { get; }
+
+    /// <summary>The name as a Godot StringName, kept until the extension shuts down.</summary>
+    internal nint NativeName;
+
+    /// <summary>Number of base classes. Object is 0.</summary>
+    internal int Depth;
+
+    /// <summary>True for a C# class registered with Godot, false for a class of the engine.</summary>
+    internal bool IsExtension;
+
+    /// <summary>The nearest class of the engine: the one Godot constructs for an instance.</summary>
+    internal ClassInfo EngineClass;
+
+    /// <summary>Engine classes: what object_cast_to checks against.</summary>
+    internal nint ClassTag;
+
+    /// <summary>Engine classes: makes the C# wrapper of an object that already exists.</summary>
+    internal Func<nint, GodotObject>? Adopt;
+
+    /// <summary>C# node classes: runs the class's constructor. Null for an abstract class.</summary>
+    internal Func<GodotObject>? Factory;
+
+    /// <summary>C# node classes: position in the registrar's list, part of the userdata given to Godot.</summary>
+    internal int ExtensionIndex;
+
+    internal PtrCallDispatch? CallVirtual;
+    internal PtrCallDispatch? CallMethod;
+
+    /// <summary>Overridden virtual methods: the value of the method's StringName, to its number.</summary>
+    internal Dictionary<nint, int>? Virtuals;
+
+    /// <summary>Registered methods by number. A hole is null.</summary>
+    internal List<MethodSignature?>? Methods;
+
+    /// <summary>StringNames this class owns besides its own name.</summary>
+    internal List<nint>? OwnedNames;
+}
+
+/// <summary>Argument and return types of a registered method, as Variant type numbers.</summary>
+internal sealed class MethodSignature
+{
+    public int[] ArgumentTypes = null!;
+    public bool HasReturn;
+    public int ReturnType;
+}

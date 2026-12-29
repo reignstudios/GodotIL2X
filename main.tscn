@@ -1,7 +1,6 @@
 [gd_scene format=3 uid="uid://dn55wqmnqf6xi"]
 
 [ext_resource type="Script" uid="uid://bfa1sew5u4n4v" path="res://self_test.gd" id="1_0xm2m"]
-[ext_resource type="Script" uid="uid://b01nofc715n0r" path="res://rotating_box.gd" id="2_h2yge"]
 
 [sub_resource type="BoxMesh" id="BoxMesh_1bvp3"]
 
@@ -14,6 +13,5 @@ transform = Transform3D(1, 0, 0, 0, 0.9363292, 0.35112345, 0, -0.35112345, 0.936
 [node name="DirectionalLight3D" type="DirectionalLight3D" parent="." unique_id=530137026]
 transform = Transform3D(0.83205026, -0.41202095, 0.3713907, 0, 0.6695341, 0.74278134, -0.5547002, -0.6180314, 0.557086, 2, 4, 3)
 
-[node name="Box" type="MeshInstance3D" parent="." unique_id=1067771185]
+[node name="Box" type="RotatingBox" parent="." unique_id=1067771185]
 mesh = SubResource("BoxMesh_1bvp3")
-script = ExtResource("2_h2yge")

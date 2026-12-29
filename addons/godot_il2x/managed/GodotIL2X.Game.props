@@ -29,6 +29,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="$(GodotIL2XManagedDir)GodotIL2X.Bindings\GodotIL2X.Bindings.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Not referenced by the game's code; listed so that "dotnet build" of the game
          also builds the loader into the addon's bin folder. Always Release, so a
          Debug and a Release build of the game do not rewrite it in turn. -->

@@ -1,0 +1,119 @@
+using System;
+
+namespace Godot.NativeInterop;
+
+/// <summary>
+/// Godot's GDExtension interface: the functions the bindings call, fetched by name
+/// once at init. All of Godot is reached through these pointers.
+/// </summary>
+internal static unsafe class Native
+{
+    /// <summary>The token Godot gave this extension. Identifies it in every registration.</summary>
+    public static void* Library;
+
+    private static delegate* unmanaged[Cdecl]<byte*, void*> s_getProcAddress;
+
+    public static delegate* unmanaged[Cdecl]<GDExtensionGodotVersion2*, void> GetGodotVersion2;
+    public static delegate* unmanaged[Cdecl]<byte*, byte*, byte*, int, byte, void> PrintError;
+    public static delegate* unmanaged[Cdecl]<byte*, byte*, byte*, int, byte, void> PrintWarning;
+
+    public static delegate* unmanaged[Cdecl]<void*, void> VariantDestroy;
+    public static delegate* unmanaged[Cdecl]<void*, int> VariantGetType;
+    public static delegate* unmanaged[Cdecl]<int, int, byte> VariantCanConvertStrict;
+    /// <summary>Returns void (*)(Variant *r_dest, T *p_value).</summary>
+    public static delegate* unmanaged[Cdecl]<int, void*> GetVariantFromTypeConstructor;
+    /// <summary>Returns void (*)(T *r_dest, Variant *p_value).</summary>
+    public static delegate* unmanaged[Cdecl]<int, void*> GetVariantToTypeConstructor;
+    /// <summary>Returns void (*)(T *r_dest, const void **p_args).</summary>
+    public static delegate* unmanaged[Cdecl]<int, int, void*> VariantGetPtrConstructor;
+    /// <summary>Returns void (*)(T *p_value), or null for a type that needs none.</summary>
+    public static delegate* unmanaged[Cdecl]<int, void*> VariantGetPtrDestructor;
+    /// <summary>Returns void (*)(void *r_return, const void **p_args, int p_count).</summary>
+    public static delegate* unmanaged[Cdecl]<void*, long, void*> VariantGetPtrUtilityFunction;
+
+    public static delegate* unmanaged[Cdecl]<void*, char*, long, void> StringNewWithUtf16CharsAndLen;
+    public static delegate* unmanaged[Cdecl]<void*, char*, long, long> StringToUtf16Chars;
+    public static delegate* unmanaged[Cdecl]<void*, byte*, long, void> StringNameNewWithUtf8CharsAndLen;
+
+    public static delegate* unmanaged[Cdecl]<void*, void*, void**, void*, void> ObjectMethodBindPtrcall;
+    public static delegate* unmanaged[Cdecl]<void*, void> ObjectDestroy;
+    public static delegate* unmanaged[Cdecl]<void*, void*, GDExtensionInstanceBindingCallbacks*, void*> ObjectGetInstanceBinding;
+    public static delegate* unmanaged[Cdecl]<void*, void*, void*, GDExtensionInstanceBindingCallbacks*, void> ObjectSetInstanceBinding;
+    public static delegate* unmanaged[Cdecl]<void*, void*, void> ObjectFreeInstanceBinding;
+    public static delegate* unmanaged[Cdecl]<void*, void*, void*, void> ObjectSetInstance;
+    public static delegate* unmanaged[Cdecl]<void*, void*, void*, byte> ObjectGetClassName;
+    public static delegate* unmanaged[Cdecl]<void*, void*, void*> ObjectCastTo;
+    public static delegate* unmanaged[Cdecl]<ulong, void*> ObjectGetInstanceFromId;
+    public static delegate* unmanaged[Cdecl]<void*, ulong> ObjectGetInstanceId;
+
+    public static delegate* unmanaged[Cdecl]<void*, void*> ClassdbConstructObject3;
+    public static delegate* unmanaged[Cdecl]<void*, void*, long, void*> ClassdbGetMethodBind;
+    public static delegate* unmanaged[Cdecl]<void*, void*> ClassdbGetClassTag;
+    public static delegate* unmanaged[Cdecl]<void*, void*, void*, GDExtensionClassCreationInfo6*, void> ClassdbRegisterExtensionClass6;
+    public static delegate* unmanaged[Cdecl]<void*, void*, GDExtensionClassMethodInfo*, void> ClassdbRegisterExtensionClassMethod;
+    public static delegate* unmanaged[Cdecl]<void*, void*, GDExtensionPropertyInfo*, void*, void*, void> ClassdbRegisterExtensionClassProperty;
+    public static delegate* unmanaged[Cdecl]<void*, void*, void> ClassdbUnregisterExtensionClass;
+
+    public static delegate* unmanaged[Cdecl]<void*, GDExtensionMainLoopCallbacks*, void> RegisterMainLoopCallbacks;
+
+    public static void Load(void* getProcAddress, void* library)
+    {
+        Library = library;
+        s_getProcAddress = (delegate* unmanaged[Cdecl]<byte*, void*>)getProcAddress;
+
+        GetGodotVersion2 = (delegate* unmanaged[Cdecl]<GDExtensionGodotVersion2*, void>)Proc("get_godot_version2");
+        PrintError = (delegate* unmanaged[Cdecl]<byte*, byte*, byte*, int, byte, void>)Proc("print_error");
+        PrintWarning = (delegate* unmanaged[Cdecl]<byte*, byte*, byte*, int, byte, void>)Proc("print_warning");
+
+        VariantDestroy = (delegate* unmanaged[Cdecl]<void*, void>)Proc("variant_destroy");
+        VariantGetType = (delegate* unmanaged[Cdecl]<void*, int>)Proc("variant_get_type");
+        VariantCanConvertStrict = (delegate* unmanaged[Cdecl]<int, int, byte>)Proc("variant_can_convert_strict");
+        GetVariantFromTypeConstructor = (delegate* unmanaged[Cdecl]<int, void*>)Proc("get_variant_from_type_constructor");
+        GetVariantToTypeConstructor = (delegate* unmanaged[Cdecl]<int, void*>)Proc("get_variant_to_type_constructor");
+        VariantGetPtrConstructor = (delegate* unmanaged[Cdecl]<int, int, void*>)Proc("variant_get_ptr_constructor");
+        VariantGetPtrDestructor = (delegate* unmanaged[Cdecl]<int, void*>)Proc("variant_get_ptr_destructor");
+        VariantGetPtrUtilityFunction = (delegate* unmanaged[Cdecl]<void*, long, void*>)Proc("variant_get_ptr_utility_function");
+
+        StringNewWithUtf16CharsAndLen = (delegate* unmanaged[Cdecl]<void*, char*, long, void>)Proc("string_new_with_utf16_chars_and_len");
+        StringToUtf16Chars = (delegate* unmanaged[Cdecl]<void*, char*, long, long>)Proc("string_to_utf16_chars");
+        StringNameNewWithUtf8CharsAndLen = (delegate* unmanaged[Cdecl]<void*, byte*, long, void>)Proc("string_name_new_with_utf8_chars_and_len");
+
+        ObjectMethodBindPtrcall = (delegate* unmanaged[Cdecl]<void*, void*, void**, void*, void>)Proc("object_method_bind_ptrcall");
+        ObjectDestroy = (delegate* unmanaged[Cdecl]<void*, void>)Proc("object_destroy");
+        ObjectGetInstanceBinding = (delegate* unmanaged[Cdecl]<void*, void*, GDExtensionInstanceBindingCallbacks*, void*>)Proc("object_get_instance_binding");
+        ObjectSetInstanceBinding = (delegate* unmanaged[Cdecl]<void*, void*, void*, GDExtensionInstanceBindingCallbacks*, void>)Proc("object_set_instance_binding");
+        ObjectFreeInstanceBinding = (delegate* unmanaged[Cdecl]<void*, void*, void>)Proc("object_free_instance_binding");
+        ObjectSetInstance = (delegate* unmanaged[Cdecl]<void*, void*, void*, void>)Proc("object_set_instance");
+        ObjectGetClassName = (delegate* unmanaged[Cdecl]<void*, void*, void*, byte>)Proc("object_get_class_name");
+        ObjectCastTo = (delegate* unmanaged[Cdecl]<void*, void*, void*>)Proc("object_cast_to");
+        ObjectGetInstanceFromId = (delegate* unmanaged[Cdecl]<ulong, void*>)Proc("object_get_instance_from_id");
+        ObjectGetInstanceId = (delegate* unmanaged[Cdecl]<void*, ulong>)Proc("object_get_instance_id");
+
+        ClassdbConstructObject3 = (delegate* unmanaged[Cdecl]<void*, void*>)Proc("classdb_construct_object3");
+        ClassdbGetMethodBind = (delegate* unmanaged[Cdecl]<void*, void*, long, void*>)Proc("classdb_get_method_bind");
+        ClassdbGetClassTag = (delegate* unmanaged[Cdecl]<void*, void*>)Proc("classdb_get_class_tag");
+        ClassdbRegisterExtensionClass6 = (delegate* unmanaged[Cdecl]<void*, void*, void*, GDExtensionClassCreationInfo6*, void>)Proc("classdb_register_extension_class6");
+        ClassdbRegisterExtensionClassMethod = (delegate* unmanaged[Cdecl]<void*, void*, GDExtensionClassMethodInfo*, void>)Proc("classdb_register_extension_class_method");
+        ClassdbRegisterExtensionClassProperty = (delegate* unmanaged[Cdecl]<void*, void*, GDExtensionPropertyInfo*, void*, void*, void>)Proc("classdb_register_extension_class_property");
+        ClassdbUnregisterExtensionClass = (delegate* unmanaged[Cdecl]<void*, void*, void>)Proc("classdb_unregister_extension_class");
+
+        RegisterMainLoopCallbacks = (delegate* unmanaged[Cdecl]<void*, GDExtensionMainLoopCallbacks*, void>)Proc("register_main_loop_callbacks");
+    }
+
+    private static void* Proc(string name)
+    {
+        // Interface names are plain ASCII.
+        byte* ascii = stackalloc byte[name.Length + 1];
+        for (int i = 0; i < name.Length; i++)
+        {
+            ascii[i] = (byte)name[i];
+        }
+        ascii[name.Length] = 0;
+        void* function = s_getProcAddress(ascii);
+        if (function == null)
+        {
+            throw new InvalidOperationException("This Godot does not have the GDExtension function '" + name + "'. GodotIL2X needs Godot 4.8 or newer.");
+        }
+        return function;
+    }
+}

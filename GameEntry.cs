@@ -1,66 +1,24 @@
-using System;
+// Written by hand for now; the source generator takes this over.
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Godot.NativeInterop;
 
 namespace GodotIL2X;
 
-// Written by hand for now; the source generator takes this over.
 internal static unsafe class GameEntry
 {
-    [StructLayout(LayoutKind.Sequential)]
-    private struct Initialization
-    {
-        public int MinimumInitializationLevel;
-        public void* Userdata;
-        public delegate* unmanaged[Cdecl]<void*, int, void> Initialize;
-        public delegate* unmanaged[Cdecl]<void*, int, void> Deinitialize;
-    }
-
-    private const int LevelScene = 2;
-
-    // Never called under .NET.
-    private static int Main() => 0;
+    // The game is built as a program only so that this assembly can hold the
+    // entry method. .NET never calls Main.
+    private static int Main(string[] arguments) => ExtensionMain.ProgramMain(arguments);
 
     [UnmanagedCallersOnly(EntryPoint = "godot_il2x_init", CallConvs = new[] { typeof(CallConvCdecl) })]
     private static byte Init(void* getProcAddress, void* library, void* initialization)
     {
-        try
-        {
-            var init = (Initialization*)initialization;
-            init->MinimumInitializationLevel = LevelScene;
-            init->Userdata = null;
-            init->Initialize = &Initialize;
-            init->Deinitialize = &Deinitialize;
-            Console.WriteLine($"GodotIL2X: godot_il2x_init runs in C# on .NET {Environment.Version}");
-            return 1;
-        }
-        catch (Exception)
-        {
-            return 0;
-        }
+        return ExtensionMain.Init(getProcAddress, library, initialization, RegisterClasses);
     }
 
-    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-    private static void Initialize(void* userdata, int level)
+    private static void RegisterClasses()
     {
-        try
-        {
-            Console.WriteLine($"GodotIL2X: C# initialize, level {level}");
-        }
-        catch (Exception)
-        {
-        }
-    }
-
-    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-    private static void Deinitialize(void* userdata, int level)
-    {
-        try
-        {
-            Console.WriteLine($"GodotIL2X: C# deinitialize, level {level}");
-        }
-        catch (Exception)
-        {
-        }
+        RotatingBox.GodotRegister();
     }
 }

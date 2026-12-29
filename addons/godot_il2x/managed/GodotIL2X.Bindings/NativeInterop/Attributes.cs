@@ -1,0 +1,41 @@
+using System;
+
+namespace Godot.NativeInterop
+{
+    /// <summary>
+    /// Marks a C# method of an engine class as one of Godot's virtual methods and
+    /// gives its Godot name. The source generator reads it at compile time to
+    /// know which overrides of a game class Godot has to be told about.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Method, Inherited = false)]
+    public sealed class GodotVirtualAttribute : Attribute
+    {
+        public GodotVirtualAttribute(string name)
+        {
+            Name = name;
+        }
+
+        public string Name { get; }
+    }
+}
+
+namespace Godot
+{
+    /// <summary>
+    /// Shows a field or property of a node class in Godot's inspector and saves it
+    /// with the scene. The Godot name is the C# name in snake_case.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Field | AttributeTargets.Property)]
+    public sealed class ExportAttribute : Attribute
+    {
+    }
+
+    /// <summary>
+    /// Makes a node class run inside the editor too. Without it the editor shows
+    /// the node and its properties but does not run its C# code.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Class)]
+    public sealed class ToolAttribute : Attribute
+    {
+    }
+}
