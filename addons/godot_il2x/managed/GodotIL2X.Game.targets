@@ -4,6 +4,15 @@
 
   <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
 
+  <!-- The source generator reads the folder of the project: a .cs file there that is
+       named after a class is that class as a script ("res://enemies/Enemy.cs"). -->
+  <PropertyGroup>
+    <GodotIL2XProjectDir>$(MSBuildProjectDirectory)</GodotIL2XProjectDir>
+  </PropertyGroup>
+  <ItemGroup>
+    <CompilerVisibleProperty Include="GodotIL2XProjectDir" />
+  </ItemGroup>
+
   <!-- Tells the native library what was built last and where it is. The path is
        relative to the addon's bin folder, where the file is written. -->
   <Target Name="GodotIL2XWriteGameSettings" AfterTargets="Build">

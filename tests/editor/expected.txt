@@ -36,4 +36,26 @@ PASS editor.help.property
 PASS editor.help.method
 PASS editor.help.signal
 PASS editor.help.constant_and_enum
-EDITORTEST passed=38 failed=0
+PASS editor.script.language_is_registered
+PASS editor.script.only_class_files_are_scripts
+PASS editor.script.loads
+PASS editor.script.tool
+PASS editor.new_script.language_list
+PASS editor.new_script.templates
+PASS editor.new_script.file_written
+PASS editor.new_script.is_a_script
+PASS editor.new_script.not_built_yet
+PASS editor.new_script.node_keeps_values
+PASS editor.new_script.scene_stores_them
+PASS editor.script_scene.opens
+PASS editor.script_scene.script_is_attached
+PASS editor.script_scene.plain_values
+PASS editor.script_scene.plain_properties
+PASS editor.script_scene.default_values
+PASS editor.script_scene.plain_keeps_a_value
+PASS editor.script_scene.scene_stores_what_differs
+PASS editor.script_scene.tool_runs
+PASS editor.script_editor.opens_the_file
+PASS editor.script_editor.shows_the_text
+PASS editor.script_editor.highlights_keywords
+EDITORTEST passed=60 failed=0

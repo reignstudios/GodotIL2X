@@ -98,18 +98,67 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
             .Where(static result => result != null)
             .Select(static (result, _) => result!);
 
-        IncrementalValueProvider<(bool IsProgram, bool HasMain, bool HasBindings)> project = context.CompilationProvider.Select(
+        IncrementalValueProvider<(bool IsProgram, bool HasMain, bool HasBindings, bool HasScripting)> compilation = context.CompilationProvider.Select(
             static (compilation, cancellation) => (
                 compilation.Options.OutputKind == OutputKind.ConsoleApplication || compilation.Options.OutputKind == OutputKind.WindowsApplication,
                 compilation.GetEntryPoint(cancellation) != null,
-                compilation.ReferencedAssemblyNames.Any(static name => name.Name == TypeMarshal.BindingsAssembly)));
+                compilation.ReferencedAssemblyNames.Any(static name => name.Name == TypeMarshal.BindingsAssembly),
+                compilation.GetTypeByMetadataName(ScriptingType) != null));
 
-        context.RegisterSourceOutput(classes.Collect().Combine(project), static (output, input) => Emit(output, input.Left, input.Right));
+        // The folder of the project, which is "res://": a file there named after a class is that class as a script.
+        IncrementalValueProvider<string> projectFolder = context.AnalyzerConfigOptionsProvider.Select(
+            static (options, _) => options.GlobalOptions.TryGetValue("build_property.GodotIL2XProjectDir", out string? folder) ? folder : "");
+
+        context.RegisterSourceOutput(classes.Collect().Combine(compilation).Combine(projectFolder),
+            static (output, input) => Emit(output, input.Left.Left, (input.Left.Right.IsProgram, input.Left.Right.HasMain, input.Left.Right.HasBindings, input.Left.Right.HasScripting, input.Right)));
+    }
+
+    /// <summary>The script language, C# code of the addon that a game compiles in. Where it is, the game starts it.</summary>
+    private const string ScriptingType = "Godot.CSharpLanguage";
+
+    /// <summary>The folder of the addon inside a project: its own C# files are never scripts.</summary>
+    private const string AddonFolder = "addons/godot_il2x/";
+
+    /// <summary>
+    /// The "res://" path of the file that makes a class a script: a file of the project that is
+    /// named after the class ("Enemy.cs" for the class Enemy). Null when there is none.
+    /// </summary>
+    private static string? ScriptPath(ClassResult result, string projectFolder)
+    {
+        if (result.Files.Count == 0 || projectFolder.Length == 0)
+        {
+            return null;
+        }
+        string root = projectFolder.Replace('\\', '/');
+        if (!root.EndsWith("/", StringComparison.Ordinal))
+        {
+            root += "/";
+        }
+        foreach (string file in result.Files)
+        {
+            string path = file.Replace('\\', '/');
+            if (!path.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            string relative = path.Substring(root.Length);
+            if (relative.StartsWith(AddonFolder, StringComparison.OrdinalIgnoreCase) || relative.StartsWith(".godot/", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+            int slash = relative.LastIndexOf('/');
+            string fileName = slash < 0 ? relative : relative.Substring(slash + 1);
+            if (fileName == result.Name + ".cs")
+            {
+                return "res://" + relative;
+            }
+        }
+        return null;
     }
 
     // ---- What is written out ----
 
-    private static void Emit(SourceProductionContext output, ImmutableArray<ClassResult> results, (bool IsProgram, bool HasMain, bool HasBindings) project)
+    private static void Emit(SourceProductionContext output, ImmutableArray<ClassResult> results, (bool IsProgram, bool HasMain, bool HasBindings, bool HasScripting, string Folder) project)
     {
         // A partial class with a base list on several parts arrives several times.
         var classes = new List<ClassResult>();
@@ -199,6 +248,18 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
                 text.Append("            ").AppendLine(result.RegisterCall);
             }
         }
+        if (project.HasScripting)
+        {
+            // The classes that are scripts too: each has a file of the project that is named after it.
+            foreach (ClassResult result in registered)
+            {
+                if (!result.IsEditor && ScriptPath(result, project.Folder) is string path)
+                {
+                    text.AppendLine("            global::Godot.NativeInterop.ClassRegistrar.AddScript(" + SymbolDisplay.FormatLiteral(result.Name, true) + ", " + SymbolDisplay.FormatLiteral(path, true) + ");");
+                }
+            }
+            text.AppendLine("            global::" + ScriptingType + ".Start();");
+        }
         text.AppendLine("        }");
         text.AppendLine();
         text.AppendLine("        // The classes that derive from classes of the editor. Godot calls this only in the editor.");
@@ -209,6 +270,16 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
             if (result.IsEditor)
             {
                 text.Append("            ").AppendLine(result.RegisterCall);
+            }
+        }
+        if (project.HasScripting)
+        {
+            foreach (ClassResult result in registered)
+            {
+                if (result.IsEditor && ScriptPath(result, project.Folder) is string path)
+                {
+                    text.AppendLine("            global::Godot.NativeInterop.ClassRegistrar.AddScript(" + SymbolDisplay.FormatLiteral(result.Name, true) + ", " + SymbolDisplay.FormatLiteral(path, true) + ");");
+                }
             }
         }
         foreach (ClassResult result in registered)
@@ -412,6 +483,14 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         string registerCall = "global::" + fullName + ".GodotRegister();";
         var result = new ClassResult(fullName, type.Name, location, source, registerCall, depth, diagnostics);
         result.Documentation = WriteDocumentation(type, baseGodotName, exports, methods, constants, signals);
+        foreach (SyntaxReference reference in type.DeclaringSyntaxReferences)
+        {
+            string file = reference.SyntaxTree.FilePath;
+            if (!string.IsNullOrEmpty(file) && !result.Files.Contains(file))
+            {
+                result.Files.Add(file);
+            }
+        }
         result.IsEditor = isEditor;
         result.IsPlugin = isEditor && !type.IsAbstract && DerivesFromEngineClass(type, "EditorPlugin");
         return result;
@@ -1302,7 +1381,17 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         text.Append(body).Append(Registrar).Append(".BindType(s_godotClassInfo, typeof(").Append(type.Name).AppendLine("));");
         for (int i = 0; i < virtuals.Count; i++)
         {
-            text.Append(body).Append(Registrar).Append(".AddVirtual(s_godotClassInfo, ").Append(Literal(virtuals[i].GodotName)).Append(", ").Append(i).AppendLine(");");
+            // The types, so that a script instance can be called with Variants; -1 is a pointer, which has none.
+            VirtualMethod virtualMethod = virtuals[i];
+            var types = new StringBuilder();
+            foreach (TypeMarshal parameter in virtualMethod.Parameters)
+            {
+                types.Append(types.Length > 0 ? ", " : "").Append(parameter.Kind == MarshalKind.Pointer ? -1 : parameter.VariantType);
+            }
+            text.Append(body).Append(Registrar).Append(".AddVirtual(s_godotClassInfo, ").Append(Literal(virtualMethod.GodotName)).Append(", ").Append(i).Append(", ")
+                .Append(virtualMethod.Returns is TypeMarshal ? "true" : "false").Append(", ")
+                .Append(virtualMethod.Returns is TypeMarshal returned ? (returned.Kind == MarshalKind.Pointer ? -1 : returned.VariantType) : 0).Append(", ")
+                .Append(types.Length > 0 ? "new int[] { " + types + " }" : "global::System.Array.Empty<int>()").AppendLine(");");
         }
         for (int i = 0; i < exports.Count; i++)
         {
@@ -1870,9 +1959,15 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         public string? Documentation { get; set; }
         public int Depth { get; }
         public List<DiagnosticInfo> Diagnostics { get; }
+        /// <summary>The files the class is declared in.</summary>
+        public List<string> Files { get; } = new List<string>();
 
         public bool Equals(ClassResult? other)
         {
+            if (other is not null && !Files.SequenceEqual(other.Files))
+            {
+                return false;
+            }
             if (other is null || FullName != other.FullName || Source != other.Source || RegisterCall != other.RegisterCall || Depth != other.Depth || IsEditor != other.IsEditor || IsPlugin != other.IsPlugin || Documentation != other.Documentation || Diagnostics.Count != other.Diagnostics.Count)
             {
                 return false;

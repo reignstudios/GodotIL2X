@@ -29,6 +29,13 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The script language (C# in Godot's "Create Script" window, .cs files attached to
+         nodes) and the build from the editor: C# source that every game compiles in, so
+         that the source generator registers its classes like the game's own. -->
+    <Compile Include="$(GodotIL2XManagedDir)GodotIL2X.Scripting\**\*.cs" LinkBase="GodotIL2X.Scripting" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="$(GodotIL2XManagedDir)GodotIL2X.Bindings\GodotIL2X.Bindings.csproj" />
     <!-- Runs in the compiler: writes the registration of the game's node classes,
          godot_il2x_init and Main. -->

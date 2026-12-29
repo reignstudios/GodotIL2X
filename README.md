@@ -2,7 +2,7 @@
 
 C# for the standard Godot 4.8 editor (the build without C#), as a GDExtension.
 
-You write classes in C# that derive from Godot's classes. Godot sees each one as a class of its own, like `Node3D` or `Timer`: you add it to a scene, set its properties in the inspector, connect its signals, and call it from GDScript.
+You write classes in C# that derive from Godot's classes. Godot sees each one as a class of its own, like `Node3D` or `Timer`: you add it to a scene, set its properties in the inspector, connect its signals, and call it from GDScript. A class in a file of its own name is a script as well: C# is in the Language list of the editor's "Attach Node Script" window, and `Enemy.cs` can be attached to a node.
 
 The same C# runs on two runtimes, and a project chooses one:
 
@@ -137,6 +137,50 @@ A scene file names the class as its node type, exactly as for a class of the eng
 [node name="Main" type="Spinner"]
 ```
 
+## A script
+
+The same class works as a script, the way Godot's own C# and GDScript are used. **A `.cs` file is a script when it holds the class it is named after**: `Spinner.cs` above is one, because it declares `Spinner`.
+
+To make one in the editor: select a node, say a `CharacterBody3D`, press the "Attach Script" button of the scene dock, choose **C#** as the language and press Create. Godot writes the file, named after its class:
+
+```csharp
+using Godot;
+
+public partial class Enemy : CharacterBody3D
+{
+    // Called when the node enters the scene tree for the first time.
+    public override void _Ready()
+    {
+    }
+
+    // Called every frame. 'delta' is the elapsed time since the previous frame.
+    public override void _Process(double delta)
+    {
+    }
+}
+```
+
+The C# project picks the file up by itself. **Until the next build the script does nothing**: the editor says once that the class is not built, and the node keeps the values you give it. After `dotnet build` the script runs in the game, and after a restart the editor shows its exported properties.
+
+A scene file has the node with its class of the engine and the script:
+
+```text
+[ext_resource type="Script" path="res://Enemy.cs" id="1"]
+
+[node name="Enemy" type="CharacterBody3D"]
+script = ExtResource("1")
+```
+
+Everything in "The rules" below holds for a script as for a class, because a script is a class. What differs:
+
+- **To Godot the node stays a `CharacterBody3D`**: `get_class()` says so, and GDScript's `node is Enemy`, a variable typed `Enemy` and an exported property of the type `Enemy` do not take it. In C# `node is Enemy` and `GetNode<Enemy>(...)` work. Use the class as a node type ("Create New Node" > `Enemy`) where Godot has to know the type.
+- **A script can be attached to an object of a class of the engine only**, and of the class its C# class derives from. An object that is of a C# class already (a node of the type `Enemy`, or a node with another C# script) does not take one: derive the class instead.
+- **`SetScript` in C# replaces the C# object**: after `body.SetScript(script)` the variable `body` stands for nothing. Take the id before and ask Godot again: `var enemy = (Enemy)GodotObject.InstanceFromId(id);`. (Godot's own C# has the same rule.)
+- **A file with several classes, or with another name than its class, is plain code** and not a script. So is everything below `addons/godot_il2x/`.
+- Godot writes a file `Enemy.cs.uid` next to a script, as for GDScript. Keep it in git.
+
+Opening a script from the editor follows Editor Settings > Text Editor > External: with an external editor set there, Godot starts it. Otherwise Godot's own script editor shows the file, with colors for C#, and checks nothing: the build does.
+
 ## Build and run
 
 **On .NET** (the setting a project starts with):
@@ -269,12 +313,14 @@ The `/// <summary>` of a class and of what it exports is what the editor's help 
 
 Code written for Godot's C# mostly reads the same here: the classes, methods, properties, signals, `GD`, `Mathf`, `Variant`, `Callable` and the collections have the same names. The differences:
 
-- **Classes, not scripts.** A `.cs` file is not attached to a node. A class is a node type of its own, picked in the "Create New Node" dialog. There is no "Attach Script" for C#, and Godot's script editor does not open `.cs` files: use your own editor.
+- **A class is a node type first.** Every C# class is in the "Create New Node" dialog under its own name. It is a script too when its file is named after it, and then one class can be used both ways.
+- **Not every `.cs` file is a script**: only a file that holds the class it is named after. Godot's own C# treats every `.cs` file as a script.
+- **A node with a C# script is not of the script's class to GDScript** (`node is Enemy` is false there); a node of the node type is.
 - **Names inside Godot are snake_case.** GDScript, `Call("take_damage")`, signal names in a scene file and animation tracks use `max_speed`, not `MaxSpeed`. Use the generated names to be safe: `MethodName.TakeDamage`, `PropertyName.MaxSpeed`, `SignalName.HealthChanged`.
 - **`[Export]` also marks methods, constants and enums.** In Godot's C# every public method is visible to GDScript; here only what is marked.
 - **Restart the editor after a build** to see changed classes in the editor. There is no reload while it runs.
 - **Building is a command** (`dotnet build`, or `publish.ps1`), not a button of the editor. So is exporting.
-- **There is no `[GlobalClass]`**: every C# class is in the editor's dialogs, a resource class too.
+- **There is no `[GlobalClass]`**: every C# class is in the editor's dialogs under its name, a resource class too, as a class of Godot and not as a named script.
 - Text for a `StringName` or `NodePath` is converted once and kept. Methods that take any number of arguments take them one by one without an array.
 
 ## Known limits

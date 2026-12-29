@@ -1,0 +1,14 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://tests/editor/ScriptEditorProbe.cs" id="1"]
+[ext_resource type="Script" path="res://tests/editor/ScriptEditorTool.cs" id="2"]
+
+[node name="ScriptScene" type="Node3D"]
+
+[node name="Plain" type="Node3D" parent="."]
+script = ExtResource("1")
+amount = 7
+
+[node name="Tool" type="Node3D" parent="."]
+script = ExtResource("2")
+label = "set in the scene"

@@ -1,0 +1,34 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://tests/scripts/scripts_helper.gd" id="1"]
+[ext_resource type="Script" path="res://tests/scripts/ScriptEnemy.cs" id="2"]
+[ext_resource type="Script" path="res://tests/scripts/ScriptBoss.cs" id="3"]
+[ext_resource type="Script" path="res://tests/scripts/ScriptDynamic.cs" id="4"]
+
+[node name="ScriptsTest" type="ScriptsTest"]
+
+[node name="Helper" type="Node" parent="."]
+script = ExtResource("1")
+
+[node name="Enemy" type="CharacterBody3D" parent="."]
+script = ExtResource("2")
+health = 7
+title = "from scene"
+coins = Array[int]([4, 5])
+
+[node name="Boss" type="CharacterBody3D" parent="."]
+script = ExtResource("3")
+title = "big"
+phase = 2
+
+[node name="Plain" type="CharacterBody3D" parent="."]
+
+[node name="Second" type="CharacterBody3D" parent="."]
+
+[node name="Typed" type="ScriptEnemy" parent="."]
+
+[node name="JustNode" type="Node" parent="."]
+
+[node name="Dynamic" type="Node" parent="."]
+script = ExtResource("4")
+dyn_a = 5

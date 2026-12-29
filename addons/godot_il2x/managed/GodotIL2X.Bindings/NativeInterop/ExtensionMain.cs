@@ -143,6 +143,16 @@ public static unsafe class ExtensionMain
             }
             else if (level == LevelScene)
             {
+                try
+                {
+                    // The script language takes itself out of Godot while everything still works.
+                    ScriptBridge.Stopping?.Invoke();
+                }
+                catch (Exception exception)
+                {
+                    ErrorReporting.Report(exception, "the shutdown of the C# script language");
+                }
+                ScriptBridge.Stopping = null;
                 GodotSynchronizationContext.Uninstall();
                 ReleaseQueue.Close();
                 NativeVariantOwner.ReleaseAll();

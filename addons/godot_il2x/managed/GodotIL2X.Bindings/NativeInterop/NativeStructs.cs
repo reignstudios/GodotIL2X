@@ -126,6 +126,38 @@ internal unsafe struct GDExtensionClassCreationInfo6
     public void* ClassUserdata;
 }
 
+/// <summary>What Godot calls for an instance of a script of an extension's language. A null entry is "not there".</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct GDExtensionScriptInstanceInfo3
+{
+    public void* SetFunc;
+    public void* GetFunc;
+    public void* GetPropertyListFunc;
+    public void* FreePropertyListFunc;
+    public void* GetClassCategoryFunc;
+    public void* PropertyCanRevertFunc;
+    public void* PropertyGetRevertFunc;
+    public void* GetOwnerFunc;
+    public void* GetPropertyStateFunc;
+    public void* GetMethodListFunc;
+    public void* FreeMethodListFunc;
+    public void* GetPropertyTypeFunc;
+    public void* ValidatePropertyFunc;
+    public void* HasMethodFunc;
+    public void* GetMethodArgumentCountFunc;
+    public void* CallFunc;
+    public void* NotificationFunc;
+    public void* ToStringFunc;
+    public void* RefcountIncrementedFunc;
+    public void* RefcountDecrementedFunc;
+    public void* GetScriptFunc;
+    public void* IsPlaceholderFunc;
+    public void* SetFallbackFunc;
+    public void* GetFallbackFunc;
+    public void* GetLanguageFunc;
+    public void* FreeFunc;
+}
+
 /// <summary>
 /// Room for one value of any built-in Godot type (the largest, Projection in a
 /// double precision build, is 128 bytes; a Variant is 24 or 40).

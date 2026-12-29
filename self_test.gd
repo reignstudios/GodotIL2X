@@ -33,6 +33,7 @@ const TESTS: Array[String] = [
 	"res://tests/virtuals/virtuals_test.tscn",
 	"res://tests/pointers/pointers_test.tscn",
 	"res://tests/classes/classes_test.tscn",
+	"res://tests/scripts/scripts_test.tscn",
 	"res://tests/async/async_test.tscn",
 	"res://tests/math/math_test.tscn",
 	"res://tests/api/api_test.tscn",

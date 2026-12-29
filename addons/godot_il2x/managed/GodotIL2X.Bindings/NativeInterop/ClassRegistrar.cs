@@ -15,7 +15,7 @@ namespace Godot.NativeInterop;
 /// Godot is given one set of callbacks for all C# node classes. The "userdata"
 /// that comes back with each call says which class and which method is meant.
 /// </summary>
-public static unsafe class ClassRegistrar
+public static unsafe partial class ClassRegistrar
 {
     // GDExtensionCallErrorType
     private const int CallOk = 0;
@@ -54,6 +54,7 @@ public static unsafe class ClassRegistrar
     private static List<ClassInfo> s_engineClasses = null!;
     private static List<ClassInfo> s_extensionClasses = null!;
     private static Dictionary<Type, ClassInfo> s_byType = null!;
+    private static readonly Dictionary<string, ClassInfo> s_byScriptPath = new Dictionary<string, ClassInfo>();
 
     internal static void Init()
     {
@@ -173,6 +174,11 @@ public static unsafe class ClassRegistrar
         info.Methods = new List<MethodSignature?>();
         info.OwnedNames = new List<nint>();
         info.ExtensionIndex = s_extensionClasses.Count;
+        info.Flags = flags;
+        info.IconPath = iconPath ?? "";
+        info.MethodsByName = new Dictionary<nint, int>();
+        info.VirtualSignatures = new List<MethodSignature?>();
+        info.Properties = new List<PropertyEntry>();
         if (baseClass.Rpcs != null)
         {
             info.Rpcs = new List<RpcMethod>(baseClass.Rpcs);
@@ -227,6 +233,8 @@ public static unsafe class ClassRegistrar
         }
         creation.CreateInstanceFunc = &CreateInstance;
         creation.FreeInstanceFunc = &FreeInstance;
+        // For the editor's reload of the extension: a new C# object for a Godot object that stays.
+        creation.RecreateInstanceFunc = (void*)(delegate* unmanaged[Cdecl]<void*, void*, void*>)&RecreateInstance;
         creation.GetVirtualCallDataFunc = &GetVirtualCallData;
         creation.CallVirtualWithDataFunc = &CallVirtualWithData;
         creation.ClassUserdata = (void*)(nint)(info.ExtensionIndex + 1);
@@ -254,11 +262,199 @@ public static unsafe class ClassRegistrar
     /// </summary>
     /// <param name="godotName">The method's Godot name, such as "_process".</param>
     /// <param name="index">The number <c>callVirtual</c> knows it by.</param>
-    public static void AddVirtual(ClassInfo classInfo, string godotName, int index)
+    /// <param name="hasReturn">False for a method that returns nothing.</param>
+    /// <param name="returnType">The number of the Variant type of the result; 0 is any value, -1 a pointer.</param>
+    /// <param name="argumentTypes">The same for each argument.</param>
+    public static void AddVirtual(ClassInfo classInfo, string godotName, int index, bool hasReturn, int returnType, int[] argumentTypes)
     {
         nint nativeName = Marshalling.NewStringName(godotName);
         classInfo.OwnedNames!.Add(nativeName);
         classInfo.Virtuals![nativeName] = index;
+
+        // A script instance is called with Variants, also for a virtual method of the engine.
+        MethodSignature signature = MakeSignature(godotName, hasReturn, returnType, argumentTypes);
+        List<MethodSignature?> signatures = classInfo.VirtualSignatures!;
+        while (signatures.Count <= index)
+        {
+            signatures.Add(null);
+        }
+        signatures[index] = signature;
+    }
+
+    /// <summary>Says which file of the project is a registered class as a script ("res://enemies/Enemy.cs").</summary>
+    public static void AddScript(string className, string path)
+    {
+        if (!s_byName.TryGetValue(className, out ClassInfo? classInfo) || !classInfo.IsExtension)
+        {
+            return;
+        }
+        classInfo.ScriptPath = path;
+        lock (s_byScriptPath)
+        {
+            s_byScriptPath[path] = classInfo;
+        }
+    }
+
+    internal static string ManagedName(string godotName)
+    {
+        foreach (KeyValuePair<Type, ClassInfo> pair in s_byType)
+        {
+            if (pair.Value.Name == godotName)
+            {
+                return pair.Key.Name;
+            }
+        }
+        return godotName;
+    }
+
+    internal static string GodotName(string managedName)
+    {
+        foreach (KeyValuePair<Type, ClassInfo> pair in s_byType)
+        {
+            if (pair.Key.Name == managedName)
+            {
+                return pair.Value.Name;
+            }
+        }
+        return managedName;
+    }
+
+    internal static ClassInfo? FindByName(string godotName)
+    {
+        return s_byName.TryGetValue(godotName, out ClassInfo? info) ? info : null;
+    }
+
+    internal static ClassInfo? FindScriptClass(string path)
+    {
+        lock (s_byScriptPath)
+        {
+            return s_byScriptPath.TryGetValue(path, out ClassInfo? info) ? info : null;
+        }
+    }
+
+    internal static string[] ScriptPaths()
+    {
+        lock (s_byScriptPath)
+        {
+            var paths = new string[s_byScriptPath.Count];
+            s_byScriptPath.Keys.CopyTo(paths, 0);
+            return paths;
+        }
+    }
+
+    /// <summary>What a script instance of the class looks up by name: its members and those of its C# base classes.</summary>
+    internal static ScriptMembers MembersOf(ClassInfo info)
+    {
+        ScriptMembers? members = info.Members;
+        if (members != null)
+        {
+            return members;
+        }
+        lock (s_byScriptPath)
+        {
+            if (info.Members != null)
+            {
+                return info.Members;
+            }
+            members = new ScriptMembers();
+            members.Flags = info.Flags;
+            var chain = new List<ClassInfo>();
+            for (ClassInfo? current = info; current != null && current.IsExtension; current = current.Base)
+            {
+                chain.Insert(0, current);
+            }
+            // Base classes first: a class that registers a name again takes it over.
+            for (int c = 0; c < chain.Count; c++)
+            {
+                ClassInfo current = chain[c];
+                foreach (KeyValuePair<nint, int> pair in current.Virtuals!)
+                {
+                    members.Methods[pair.Key] = new ScriptMember { Owner = current, Index = pair.Value, IsVirtual = true };
+                }
+                foreach (KeyValuePair<nint, int> pair in current.MethodsByName!)
+                {
+                    members.Methods[pair.Key] = new ScriptMember { Owner = current, Index = pair.Value, IsVirtual = false };
+                }
+                for (int i = 0; i < current.Properties!.Count; i++)
+                {
+                    PropertyEntry entry = current.Properties[i];
+                    var property = new ScriptProperty { Owner = current, Entry = entry };
+                    if (entry.Kind == PropertyEntry.Property)
+                    {
+                        property.NativeName = Marshalling.NewStringName(entry.Info.Name);
+                        info.OwnedNames!.Add(property.NativeName);
+                        members.Properties[property.NativeName] = property;
+                    }
+                    members.PropertyList.Add(property);
+                }
+                if (current.Signals != null)
+                {
+                    for (int i = 0; i < current.Signals.Count; i++)
+                    {
+                        nint name = Marshalling.NewStringName(current.Signals[i].Name);
+                        info.OwnedNames!.Add(name);
+                        members.Signals[name] = current.Signals[i];
+                    }
+                }
+                if (current.Constants != null)
+                {
+                    for (int i = 0; i < current.Constants.Count; i++)
+                    {
+                        nint name = Marshalling.NewStringName(current.Constants[i].Key);
+                        info.OwnedNames!.Add(name);
+                        members.Constants[name] = current.Constants[i].Value;
+                    }
+                }
+            }
+            info.Members = members;
+            return members;
+        }
+    }
+
+    /// <summary>The types of a method, and Godot's functions that convert each of them from and to a Variant.</summary>
+    private static MethodSignature MakeSignature(string name, bool hasReturn, int returnType, int[] argumentTypes)
+    {
+        int count = argumentTypes.Length;
+        var signature = new MethodSignature();
+        signature.Name = name;
+        signature.ArgumentTypes = argumentTypes;
+        signature.HasReturn = hasReturn;
+        signature.ReturnType = hasReturn ? returnType : 0;
+        signature.FromVariant = new nint[count];
+        signature.Destructors = new nint[count];
+        signature.Plain = new bool[count];
+        if (hasReturn && returnType < 0)
+        {
+            signature.Callable = false;
+        }
+        for (int i = 0; i < count; i++)
+        {
+            if (argumentTypes[i] < 0)
+            {
+                signature.Callable = false;
+            }
+        }
+        if (!signature.Callable)
+        {
+            return signature;
+        }
+        if (hasReturn && returnType != 0)
+        {
+            signature.ToVariant = (nint)Marshalling.VariantFromType(returnType);
+            signature.ReturnDestructor = returnType == Marshalling.TypeObject ? 0 : Marshalling.Destructor(returnType);
+            signature.ReturnPlain = returnType != Marshalling.TypeObject && signature.ReturnDestructor == 0;
+        }
+        for (int i = 0; i < count; i++)
+        {
+            int argumentType = argumentTypes[i];
+            if (argumentType != 0)
+            {
+                signature.FromVariant[i] = (nint)Marshalling.VariantToType(argumentType);
+                signature.Destructors[i] = argumentType == Marshalling.TypeObject ? 0 : Marshalling.Destructor(argumentType);
+                signature.Plain[i] = argumentType != Marshalling.TypeObject && signature.Destructors[i] == 0;
+            }
+        }
+        return signature;
     }
 
     /// <summary>
@@ -279,6 +475,8 @@ public static unsafe class ClassRegistrar
             RegisterMethod(classInfo, setter, setterIndex, MethodFlagNormal, false, default, new[] { value }, System.Array.Empty<Variant>());
         }
 
+        classInfo.Properties!.Add(new PropertyEntry { Kind = PropertyEntry.Property, Info = property, Getter = getterIndex, Setter = setterIndex });
+
         nint className = classInfo.NativeName;
         nint getterName = Marshalling.NewStringName(getter);
         nint setterName = setterIndex >= 0 ? Marshalling.NewStringName(setter) : Marshalling.NewStringName("");
@@ -294,6 +492,7 @@ public static unsafe class ClassRegistrar
     /// <summary>Starts a group in the inspector: the properties registered after it belong to it.</summary>
     public static void AddPropertyGroup(ClassInfo classInfo, string name, string prefix)
     {
+        classInfo.Properties!.Add(new PropertyEntry { Kind = PropertyEntry.Group, Info = new ValueInfo(name, 0, 0, "", 0, prefix, 64) });
         nint className = classInfo.NativeName;
         nint nativeName = Marshalling.NewString(name);
         nint nativePrefix = Marshalling.NewString(prefix);
@@ -305,6 +504,7 @@ public static unsafe class ClassRegistrar
     /// <summary>Starts a subgroup inside the current group of the inspector.</summary>
     public static void AddPropertySubgroup(ClassInfo classInfo, string name, string prefix)
     {
+        classInfo.Properties!.Add(new PropertyEntry { Kind = PropertyEntry.Subgroup, Info = new ValueInfo(name, 0, 0, "", 0, prefix, 256) });
         nint className = classInfo.NativeName;
         nint nativeName = Marshalling.NewString(name);
         nint nativePrefix = Marshalling.NewString(prefix);
@@ -320,6 +520,7 @@ public static unsafe class ClassRegistrar
     public static void AddPropertyCategory(ClassInfo classInfo, string name)
     {
         const uint PropertyUsageCategory = 128;
+        classInfo.Properties!.Add(new PropertyEntry { Kind = PropertyEntry.Category, Info = new ValueInfo(name, 0, 0, "", 0, "", PropertyUsageCategory) });
         nint className = classInfo.NativeName;
         nint none = Marshalling.NewStringName("");
         GDExtensionPropertyInfo native;
@@ -352,6 +553,8 @@ public static unsafe class ClassRegistrar
     /// </summary>
     public static void AddConstant(ClassInfo classInfo, string enumName, string name, long value, bool isBitfield)
     {
+        classInfo.Constants ??= new List<KeyValuePair<string, long>>();
+        classInfo.Constants.Add(new KeyValuePair<string, long>(name, value));
         nint className = classInfo.NativeName;
         nint nativeEnum = Marshalling.NewStringName(enumName);
         nint nativeName = Marshalling.NewStringName(name);
@@ -392,38 +595,28 @@ public static unsafe class ClassRegistrar
     private static void RegisterMethod(ClassInfo classInfo, string name, int index, uint flags, bool hasReturn, ValueInfo returns, ValueInfo[] arguments, Variant[] defaults)
     {
         int count = arguments.Length;
-        var signature = new MethodSignature();
-        signature.ArgumentTypes = new int[count];
-        signature.HasReturn = hasReturn;
-        signature.ReturnType = hasReturn ? returns.Type : 0;
+        int[] argumentTypes = new int[count];
+        for (int i = 0; i < count; i++)
+        {
+            argumentTypes[i] = arguments[i].Type;
+        }
+        MethodSignature signature = MakeSignature(name, hasReturn, returns.Type, argumentTypes);
+        signature.Arguments = arguments;
+        signature.Returns = returns;
         signature.IsStatic = (flags & MethodFlagStatic) != 0;
         signature.Defaults = defaults;
-        signature.FromVariant = new nint[count];
-        signature.Destructors = new nint[count];
-        signature.Plain = new bool[count];
-        if (hasReturn && returns.Type != 0)
-        {
-            signature.ToVariant = (nint)Marshalling.VariantFromType(returns.Type);
-            signature.ReturnDestructor = returns.Type == Marshalling.TypeObject ? 0 : Marshalling.Destructor(returns.Type);
-            signature.ReturnPlain = returns.Type != Marshalling.TypeObject && signature.ReturnDestructor == 0;
-        }
         SetSignature(classInfo, index, signature);
 
         nint className = classInfo.NativeName;
+        // Kept: a script instance finds the method by this name.
         nint methodName = Marshalling.NewStringName(name);
+        classInfo.OwnedNames!.Add(methodName);
+        classInfo.MethodsByName![methodName] = index;
         nint* strings = stackalloc nint[(count + 1) * 3];
         GDExtensionPropertyInfo* infos = stackalloc GDExtensionPropertyInfo[count + 1];
         int* metadata = stackalloc int[count + 1];
         for (int i = 0; i < count; i++)
         {
-            int argumentType = arguments[i].Type;
-            signature.ArgumentTypes[i] = argumentType;
-            if (argumentType != 0)
-            {
-                signature.FromVariant[i] = (nint)Marshalling.VariantToType(argumentType);
-                signature.Destructors[i] = argumentType == Marshalling.TypeObject ? 0 : Marshalling.Destructor(argumentType);
-                signature.Plain[i] = argumentType != Marshalling.TypeObject && signature.Destructors[i] == 0;
-            }
             FillInfo(&infos[i], &strings[i * 3], arguments[i]);
             metadata[i] = arguments[i].Metadata;
         }
@@ -492,11 +685,10 @@ public static unsafe class ClassRegistrar
         {
             FreeInfo(&strings[count * 3]);
         }
-        Marshalling.DestroyStringName(methodName);
     }
 
     /// <summary>Writes a <see cref="ValueInfo"/> as Godot's struct. <paramref name="strings"/> has room for the three names it points to.</summary>
-    private static void FillInfo(GDExtensionPropertyInfo* destination, nint* strings, ValueInfo value)
+    internal static void FillInfo(GDExtensionPropertyInfo* destination, nint* strings, ValueInfo value)
     {
         strings[0] = Marshalling.NewStringName(value.Name);
         strings[1] = Marshalling.NewStringName(value.ClassName);
@@ -509,7 +701,7 @@ public static unsafe class ClassRegistrar
         destination->Usage = value.Usage;
     }
 
-    private static void FreeInfo(nint* strings)
+    internal static void FreeInfo(nint* strings)
     {
         Marshalling.DestroyStringName(strings[0]);
         Marshalling.DestroyStringName(strings[1]);
@@ -523,6 +715,8 @@ public static unsafe class ClassRegistrar
     public static void AddSignal(ClassInfo classInfo, string name, string[] argumentNames, int[] argumentTypes, string?[] argumentClasses)
     {
         const uint PropertyUsageNilIsVariant = 131072;
+        classInfo.Signals ??= new List<SignalEntry>();
+        classInfo.Signals.Add(new SignalEntry { Name = name, ArgumentNames = argumentNames, ArgumentTypes = argumentTypes, ArgumentClasses = argumentClasses });
         int count = argumentNames.Length;
         nint className = classInfo.NativeName;
         nint signalName = Marshalling.NewStringName(name);
@@ -654,6 +848,7 @@ public static unsafe class ClassRegistrar
         s_engineByNativeName.Clear();
         s_byName.Clear();
         s_byType.Clear();
+        s_byScriptPath.Clear();
     }
 
     private static void SetSignature(ClassInfo classInfo, int index, MethodSignature signature)
@@ -716,6 +911,22 @@ public static unsafe class ClassRegistrar
         catch (Exception exception)
         {
             ErrorReporting.Report(exception, "the release of a C# node");
+        }
+    }
+
+    /// <summary>The editor loaded the extension again: a new C# object for a Godot object that stayed.</summary>
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void* RecreateInstance(void* classUserdata, void* nativeObject)
+    {
+        try
+        {
+            ClassInfo info = s_extensionClasses[(int)(nint)classUserdata - 1];
+            return GodotObject.RecreateForEngine(info, nativeObject);
+        }
+        catch (Exception exception)
+        {
+            ErrorReporting.Report(exception, "the constructor of a C# class, for an object that stayed over a reload");
+            return null;
         }
     }
 
@@ -908,7 +1119,19 @@ public static unsafe class ClassRegistrar
     {
         try
         {
-            GodotObject target = InstanceOf(instance);
+            return ValidateProperty(InstanceOf(instance), property);
+        }
+        catch (Exception exception)
+        {
+            ErrorReporting.Report(exception, "_ValidateProperty of a C# class");
+            return 0;
+        }
+    }
+
+    /// <summary>Lets <c>_ValidateProperty</c> of the object change how one property is listed.</summary>
+    internal static byte ValidateProperty(GodotObject target, GDExtensionPropertyInfo* property)
+    {
+        {
             using var entry = new Collections.Dictionary();
             entry["name"] = GodotMarshal.ReadStringName(property->Name);
             entry["class_name"] = GodotMarshal.ReadStringName(property->ClassName);
@@ -930,11 +1153,6 @@ public static unsafe class ClassRegistrar
             property->Hint = (uint)changed.Hint;
             property->Usage = changed.Usage;
             return 1;
-        }
-        catch (Exception exception)
-        {
-            ErrorReporting.Report(exception, "_ValidateProperty of a C# class");
-            return 0;
         }
     }
 
@@ -958,7 +1176,7 @@ public static unsafe class ClassRegistrar
     }
 
     /// <summary>A property as a script describes it in a dictionary: "name", "type" and the rest.</summary>
-    private static ValueInfo InfoFromDictionary(Collections.Dictionary entry)
+    internal static ValueInfo InfoFromDictionary(Collections.Dictionary entry)
     {
         string name = entry.TryGetValue("name", out Variant value) ? value.AsString() : "";
         int type = entry.TryGetValue("type", out value) ? value.AsInt32() : 0;
@@ -1000,6 +1218,17 @@ public static unsafe class ClassRegistrar
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static void MethodCall(void* methodUserdata, void* instance, void** arguments, long argumentCount, void* result, GDExtensionCallError* error)
     {
+        ClassInfo info = Unpack(methodUserdata, out int index);
+        CallWithVariants(info, info.Methods![index]!, info.CallMethod!, index, instance, arguments, argumentCount, result, error);
+    }
+
+    /// <summary>
+    /// Calls a method of a C# class with Variants: a registered method by its number, or (for a
+    /// script instance) an overridden virtual method. <paramref name="instance"/> is the handle of
+    /// the C# object. The result is written into <paramref name="result"/>, which is a Variant already.
+    /// </summary>
+    internal static void CallWithVariants(ClassInfo info, MethodSignature signature, PtrCallDispatch dispatch, int index, void* instance, void** arguments, long argumentCount, void* result, GDExtensionCallError* error)
+    {
         // What has to be given back, also after an exception.
         ValueSlot* values = null;
         NativeVariant* missing = null;
@@ -1008,8 +1237,6 @@ public static unsafe class ClassRegistrar
         int madeDefaults = 0;
         try
         {
-            ClassInfo info = Unpack(methodUserdata, out int index);
-            MethodSignature signature = info.Methods![index]!;
             int[] types = signature.ArgumentTypes;
             int count = types.Length;
 
@@ -1087,19 +1314,19 @@ public static unsafe class ClassRegistrar
 
             if (!signature.HasReturn)
             {
-                info.CallMethod!(target, index, pointers, null);
+                dispatch(target, index, pointers, null);
             }
             else if (signature.ReturnType == 0)
             {
                 // Any value: written straight into the Variant Godot gave for the result.
-                info.CallMethod!(target, index, pointers, result);
+                dispatch(target, index, pointers, result);
             }
             else
             {
                 // The method writes the whole value, as its last step: nothing of it has to be cleared first.
                 ValueSlot returned;
                 Unsafe.SkipInit(out returned);
-                info.CallMethod!(target, index, pointers, &returned);
+                dispatch(target, index, pointers, &returned);
                 if (signature.ReturnPlain)
                 {
                     ((delegate* unmanaged[Cdecl, SuppressGCTransition]<void*, void*, void>)signature.ToVariant)(result, &returned);

@@ -57,6 +57,17 @@ public unsafe partial class GodotObject : IDisposable
     [ThreadStatic]
     private static nint t_pendingBinding;
 
+    // Set while a C# object is made for a Godot object that exists already: a script is
+    // attached to it, or the editor loaded the extension again. The constructor of that
+    // class takes this object instead of asking Godot for a new one.
+    [ThreadStatic]
+    private static ClassInfo? t_adoptInfo;
+    [ThreadStatic]
+    private static void* t_adoptPtr;
+
+    private const byte DetachedReplaced = 1;
+    private const byte DetachedScriptRemoved = 2;
+
     private void* _ptr;
     private ulong _instanceId;
     // Weak: lets Godot find this C# object from its own object.
@@ -71,6 +82,14 @@ public unsafe partial class GodotObject : IDisposable
     // A wrapper that was made while the release of an earlier, collected wrapper of
     // the same object was still queued: it took over that wrapper's tie and reference.
     private bool _tookOverTie;
+    // Why this C# object stands for nothing although the Godot object may live: see NativePtr.
+    private byte _detached;
+    // An object that is the instance of a C# script: the script and its language.
+    private ScriptTie? _scriptTie;
+    // An instance of a script: Godot has said that it destroys the object.
+    private bool _predelete;
+    // The C# object of a script that took the place of this one.
+    private GodotObject? _replacement;
 
     /// <summary>
     /// The names inside Godot of the methods a C# class gives to Godot with [Export], for
@@ -94,6 +113,14 @@ public unsafe partial class GodotObject : IDisposable
         if (info == null)
         {
             throw new InvalidOperationException("Godot does not know the class " + GetType().Name + " now: objects can be created only after Godot has initialized the extension, and a class of the editor only in the editor.");
+        }
+        if (t_adoptPtr != null && ReferenceEquals(t_adoptInfo, info))
+        {
+            void* existing = t_adoptPtr;
+            t_adoptPtr = null;
+            t_adoptInfo = null;
+            Adopt(info, existing);
+            return;
         }
 
         nint engineName = info.EngineClass.NativeName;
@@ -182,6 +209,143 @@ public unsafe partial class GodotObject : IDisposable
     [EditorBrowsable(EditorBrowsableState.Never)]
     protected internal virtual ClassInfo GetGodotClassInfo() => s_classInfo;
 
+    /// <summary>
+    /// The body of the constructor for a Godot object that exists already. This C# object becomes
+    /// the C# object of it: an earlier wrapper of the object stands for nothing from now on.
+    /// </summary>
+    private void Adopt(ClassInfo info, void* nativePtr)
+    {
+        _ptr = nativePtr;
+        _instanceId = Native.ObjectGetInstanceId(nativePtr);
+        _isRefCounted = info.EngineClass.IsRefCounted;
+        _instanceHandle = GCHandle.Alloc(this, GCHandleType.Weak);
+        _selfHandle = GCHandle.Alloc(this, GCHandleType.Normal);
+
+        void* existing = Native.ObjectGetInstanceBinding(nativePtr, Native.Library, null);
+        if (existing != null)
+        {
+            // Take the place of the wrapper, with its tie and, for a reference counted object, its reference.
+            GCHandle handle = GCHandle.FromIntPtr((nint)existing);
+            if (handle.Target is GodotObject earlier)
+            {
+                earlier._ptr = null;
+                earlier._bindingHandle = default;
+                earlier._detached = DetachedReplaced;
+                // Code that still has the earlier object keeps the new one alive with it: a reference
+                // counted object would otherwise go with the next collection, before anyone asked for it.
+                earlier._replacement = this;
+            }
+            handle.Target = this;
+            _bindingHandle = handle;
+        }
+        else
+        {
+            _bindingHandle = GCHandle.Alloc(this, GCHandleType.Weak);
+            GDExtensionInstanceBindingCallbacks callbacks;
+            callbacks.CreateCallback = &BindingCreate;
+            callbacks.FreeCallback = &BindingFree;
+            callbacks.ReferenceCallback = &BindingReference;
+            t_pendingBinding = GCHandle.ToIntPtr(_bindingHandle);
+            Native.ObjectGetInstanceBinding(nativePtr, Native.Library, &callbacks);
+            t_pendingBinding = 0;
+            AddTie(nativePtr, _isRefCounted);
+            if (_isRefCounted)
+            {
+                Reference(nativePtr);
+            }
+        }
+        if (_isRefCounted)
+        {
+            UpdateSelfHandle();
+        }
+    }
+
+    /// <summary>Runs the constructor of a C# class for a Godot object that exists already.</summary>
+    private static GodotObject ConstructAdopting(ClassInfo info, void* nativePtr)
+    {
+        if (info.Factory == null)
+        {
+            throw new InvalidOperationException("The C# class " + info.Name + " is abstract: no object of it can be made.");
+        }
+        t_adoptInfo = info;
+        t_adoptPtr = nativePtr;
+        try
+        {
+            return info.Factory();
+        }
+        finally
+        {
+            t_adoptInfo = null;
+            t_adoptPtr = null;
+        }
+    }
+
+    /// <summary>The editor loaded the extension again: the new C# object of an instance of a C# class that stayed.</summary>
+    internal static void* RecreateForEngine(ClassInfo info, void* nativePtr)
+    {
+        GodotObject instance = ConstructAdopting(info, nativePtr);
+        return (void*)GCHandle.ToIntPtr(instance._instanceHandle);
+    }
+
+    /// <summary>
+    /// A C# script is attached to a Godot object: makes the C# object of the script's class for it.
+    /// Returns what Godot passes when it calls the script instance.
+    /// </summary>
+    internal static void* CreateScriptObject(ClassInfo info, void* nativePtr, ScriptTie tie)
+    {
+        GodotObject instance = ConstructAdopting(info, nativePtr);
+        instance._scriptTie = tie;
+        return (void*)GCHandle.ToIntPtr(instance._instanceHandle);
+    }
+
+    /// <summary>The script this object is the instance of, or null.</summary>
+    internal ScriptTie? ScriptTie => _scriptTie;
+
+    /// <summary>True for an object that holds the state of a C# class: an instance of a C# class or of a C# script.</summary>
+    internal static bool HoldsState(GodotObject instance) => instance._instanceHandle.IsAllocated;
+
+    /// <summary>
+    /// Godot dropped the script instance: the script was taken off the object, another one was
+    /// set, or the object is destroyed. The C# object stands for nothing from now on. Where the
+    /// Godot object lives on, the tie is given back at the end of the frame: not here, inside
+    /// Godot's own handling of the object.
+    /// </summary>
+    internal void MarkPredelete()
+    {
+        _predelete = true;
+    }
+
+    internal static void ScriptInstanceFreed(void* instance)
+    {
+        GCHandle handle = GCHandle.FromIntPtr((nint)instance);
+        if (handle.Target is GodotObject target)
+        {
+            lock (s_tiesLock)
+            {
+                if (target._selfHandle.IsAllocated)
+                {
+                    target._selfHandle.Free();
+                    target._selfHandle = default;
+                }
+                target._instanceHandle = default;
+            }
+            target._scriptTie = null;
+            if (target._ptr != null)
+            {
+                target._ptr = null;
+                // Godot told the instance that the object is destroyed, or only the script goes.
+                target._detached = target._predelete ? (byte)0 : DetachedScriptRemoved;
+                if (target._bindingHandle.IsAllocated)
+                {
+                    target._bindingHandle.Target = null;
+                    target._bindingHandle = default;
+                }
+                ReleaseQueue.AddObjectBinding(target._instanceId);
+            }
+        }
+        handle.Free();
+    }
+
     /// <summary>Address of the Godot object. Throws when it was freed.</summary>
     internal void* NativePtr
     {
@@ -189,10 +353,23 @@ public unsafe partial class GodotObject : IDisposable
         {
             if (_ptr == null)
             {
-                throw new ObjectDisposedException(GetType().Name, "The Godot object was freed.");
+                ThrowNoObject();
             }
             return _ptr;
         }
+    }
+
+    private void ThrowNoObject()
+    {
+        if (_detached == DetachedReplaced)
+        {
+            throw new ObjectDisposedException(GetType().Name, "A C# script was attached to the Godot object, and the C# object of the script took the place of this one. Get it from Godot again, for example with GodotObject.InstanceFromId.");
+        }
+        if (_detached == DetachedScriptRemoved)
+        {
+            throw new ObjectDisposedException(GetType().Name, "The C# script was taken off the Godot object, so this C# object stands for nothing any more. Get the object from Godot again, for example with GodotObject.InstanceFromId.");
+        }
+        throw new ObjectDisposedException(GetType().Name, "The Godot object was freed.");
     }
 
     /// <summary>
@@ -609,7 +786,7 @@ public unsafe partial class GodotObject : IDisposable
     }
 
     /// <summary>Takes one more reference.</summary>
-    private static void Reference(void* nativePtr)
+    internal static void Reference(void* nativePtr)
     {
         if (s_referenceBind == null)
         {
@@ -620,7 +797,7 @@ public unsafe partial class GodotObject : IDisposable
     }
 
     /// <summary>Gives up a reference. True when it was the last one: the caller then destroys the object.</summary>
-    private static bool Unreference(void* nativePtr)
+    internal static bool Unreference(void* nativePtr)
     {
         if (s_unreferenceBind == null)
         {

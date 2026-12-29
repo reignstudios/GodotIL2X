@@ -33,10 +33,33 @@ handling|2|2|Normal:0,Sporty:1,Ice:2|65542
 Body|0|0||64
 paint|20|0||6
 fall_acceleration|3|1|5,60,0.5,suffix:m/s²|6"""
+const SCRIPT_SCENE := "res://tests/editor/script_scene.tscn"
+const SCRIPT_PLAIN := "res://tests/editor/ScriptEditorProbe.cs"
+const SCRIPT_TOOL := "res://tests/editor/ScriptEditorTool.cs"
+## A script the test makes with the editor's own window, and removes again.
+const SCRIPT_NEW := "res://tests/editor/EditorTestNewScript.cs"
+## What the window writes for a new C# script of a CharacterBody3D.
+const SCRIPT_NEW_TEXT := """using Godot;
+
+public partial class EditorTestNewScript : CharacterBody3D
+{
+    // Called when the node enters the scene tree for the first time.
+    public override void _Ready()
+    {
+    }
+
+    // Called every frame. 'delta' is the elapsed time since the previous frame.
+    public override void _Process(double delta)
+    {
+    }
+}
+"""
 ## A step that waits for the editor gives up after this many frames.
 const FRAME_LIMIT := 3000
 
 var _step := 0
+var _script_window: ScriptCreateDialog
+var _language_before := ""
 var _frames := 0
 
 
@@ -80,6 +103,26 @@ func _process(_delta: float) -> bool:
 			var text := _help_text("EditorDocProbe")
 			if text.contains("meters per second") or _frames > FRAME_LIMIT:
 				_documentation(text)
+				_script_language()
+				_open_script_window()
+				_next()
+		5:
+			# The window fills its lists a little after it was opened.
+			if _frames > 5:
+				_new_script()
+				EditorInterface.open_scene_from_path(SCRIPT_SCENE)
+				_next()
+		6:
+			var edited := EditorInterface.get_edited_scene_root()
+			if (edited != null and edited.scene_file_path == SCRIPT_SCENE) or _frames > FRAME_LIMIT:
+				_scripts_in_a_scene(edited)
+				EditorInterface.edit_script(load(SCRIPT_PLAIN))
+				_next()
+		7:
+			# The script editor shows a script a little after it was asked to.
+			var current := EditorInterface.get_script_editor().get_current_script()
+			if (current != null and current.resource_path == SCRIPT_PLAIN) or _frames > 300:
+				_script_in_the_editor(current)
 				_end()
 	return false
 
@@ -277,3 +320,143 @@ func _car(car: Node) -> void:
 	var copy: Node = packed.instantiate()
 	_check("car.scene_gives_it_back", copy.get("max_speed") == 40.0 and copy.get("handling") == 2 and copy.get("tuning") == kit and copy.get("acceleration") == 14.0)
 	copy.free()
+
+
+## C# is a script language of the editor, and a .cs file that is named after a class is a script.
+func _script_language() -> void:
+	var languages := PackedStringArray()
+	for i in Engine.get_script_language_count():
+		languages.append(Engine.get_script_language(i).get_class())
+	_check("script.language_is_registered", languages.has("CSharpLanguage") and ResourceLoader.get_recognized_extensions_for_type("Script").has("cs"), " ".join(languages))
+	var files := EditorInterface.get_resource_filesystem()
+	# A file that is not named after a class is plain code: tests/editor/EditorProbes.cs holds several classes.
+	_check("script.only_class_files_are_scripts", files.get_file_type(SCRIPT_PLAIN) == "CSharpScript" and files.get_file_type("res://tests/editor/EditorProbes.cs") != "CSharpScript"
+		and not ResourceLoader.exists("res://tests/editor/EditorProbes.cs"), "%s, %s" % [files.get_file_type(SCRIPT_PLAIN), files.get_file_type("res://tests/editor/EditorProbes.cs")])
+	var script: Script = load(SCRIPT_PLAIN)
+	_check("script.loads", script != null and script.get_class() == "CSharpScript" and script.get_instance_base_type() == &"Node3D" and not script.is_tool()
+		and script.has_source_code() and script.source_code.contains("partial class ScriptEditorProbe"))
+	var tool_script: Script = load(SCRIPT_TOOL)
+	_check("script.tool", tool_script != null and tool_script.is_tool() and tool_script.can_instantiate() and not script.can_instantiate())
+
+
+## The editor's window "Attach Node Script", used as a person uses it: C# is in its list of
+## languages, and OK writes a .cs file with a class named after the file. Until it is built
+## the script runs nothing, and a node keeps every value it is given.
+func _open_script_window() -> void:
+	_remove_new_script()
+	# The window remembers the language that was chosen last; the test puts that back.
+	_language_before = EditorInterface.get_editor_settings().get_project_metadata("script_setup", "last_selected_language", "")
+	_script_window = ScriptCreateDialog.new()
+	EditorInterface.get_base_control().add_child(_script_window)
+	_script_window.config("CharacterBody3D", SCRIPT_NEW, false, false)
+	_script_window.popup_centered()
+	for menu: OptionButton in _script_window.find_children("*", "OptionButton", true, false):
+		for i in menu.item_count:
+			if menu.get_item_text(i) == "C#":
+				menu.select(i)
+				menu.item_selected.emit(i)
+
+
+func _new_script() -> void:
+	var dialog := _script_window
+	var language_names := PackedStringArray()
+	var templates := PackedStringArray()
+	for menu: OptionButton in dialog.find_children("*", "OptionButton", true, false):
+		for i in menu.item_count:
+			if menu.get_item_text(i) == "C#":
+				for j in menu.item_count:
+					language_names.append(menu.get_item_text(j))
+			elif menu.get_item_text(i).contains(": "):
+				templates.append(menu.get_item_text(i))
+	_check("new_script.language_list", language_names.has("C#") and language_names.has("GDScript"), " ".join(language_names))
+	_check("new_script.templates", ", ".join(templates) == "Node: Default, Object: Empty", ", ".join(templates))
+	var created: Array[Script] = []
+	dialog.script_created.connect(func(script: Script) -> void: created.append(script))
+	dialog.get_ok_button().pressed.emit()
+	var text := FileAccess.get_file_as_string(SCRIPT_NEW)
+	_check("new_script.file_written", text == SCRIPT_NEW_TEXT, text)
+	_check("new_script.is_a_script", created.size() == 1 and created[0].get_class() == "CSharpScript" and created[0].resource_path == SCRIPT_NEW
+		and created[0].get_instance_base_type() == &"CharacterBody3D")
+	dialog.queue_free()
+	EditorInterface.get_editor_settings().set_project_metadata("script_setup", "last_selected_language", _language_before)
+	if created.size() != 1:
+		_remove_new_script()
+		return
+	# Not built: the class is not in the C# code that runs.
+	var script := created[0]
+	_check("new_script.not_built_yet", not script.can_instantiate() and not script.is_tool())
+	var body := CharacterBody3D.new()
+	body.set_script(script)
+	body.set("health", 12)
+	body.set("title", "kept")
+	_check("new_script.node_keeps_values", body.get_script() == script and body.get("health") == 12 and body.get("title") == "kept")
+	var packed := PackedScene.new()
+	var error := packed.pack(body)
+	var state := packed.get_state()
+	var stored := PackedStringArray()
+	for i in state.get_node_property_count(0):
+		stored.append(state.get_node_property_name(0, i))
+	_check("new_script.scene_stores_them", error == OK and " ".join(stored) == "script health title", " ".join(stored))
+	body.free()
+	_remove_new_script()
+
+
+func _remove_new_script() -> void:
+	for path: String in [SCRIPT_NEW, SCRIPT_NEW + ".uid"]:
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(path)
+
+
+## A scene with two nodes that have C# scripts, opened in the editor.
+func _scripts_in_a_scene(scene_root: Node) -> void:
+	_check("script_scene.opens", scene_root != null and scene_root.get_child_count() == 2)
+	if scene_root == null or scene_root.get_child_count() != 2:
+		return
+	var plain := scene_root.get_node("Plain")
+	var with_tool := scene_root.get_node("Tool")
+	var script: Script = plain.get_script()
+	_check("script_scene.script_is_attached", script != null and script.resource_path == SCRIPT_PLAIN and plain.get_class() == "Node3D")
+	# Without [Tool]: the values, and no code (_Ready would have set amount to 1000).
+	_check("script_scene.plain_values", plain.get("amount") == 7 and is_equal_approx(plain.get("ratio"), 0.25) and plain.get("note") == "default note",
+		"%s %s %s" % [plain.get("amount"), plain.get("ratio"), plain.get("note")])
+	var listed := PackedStringArray()
+	for property in plain.get_property_list():
+		if property.usage & PROPERTY_USAGE_SCRIPT_VARIABLE or property.name == "More":
+			listed.append("%s|%d|%d|%s|%d" % [property.name, property.type, property.hint, property.hint_string, property.usage])
+	_check("script_scene.plain_properties", "\n".join(listed) == "amount|2|0||4102\nratio|3|1|0,1,0.05|4102\nMore|0|0||64\nnote|4|0||4102", "\n".join(listed))
+	_check("script_scene.default_values", script.get_property_default_value(&"amount") == 5 and script.get_property_default_value(&"note") == "default note")
+	plain.set("amount", 9)
+	plain.set("note", "changed")
+	_check("script_scene.plain_keeps_a_value", plain.get("amount") == 9 and plain.get("note") == "changed")
+	var packed := PackedScene.new()
+	var error := packed.pack(scene_root)
+	var state := packed.get_state()
+	var stored := PackedStringArray()
+	for i in state.get_node_property_count(1):
+		stored.append(state.get_node_property_name(1, i))
+	_check("script_scene.scene_stores_what_differs", error == OK and state.get_node_name(1) == &"Plain" and " ".join(stored) == "script amount note", " ".join(stored))
+	# With [Tool]: the C# object is there and runs.
+	_check("script_scene.tool_runs", with_tool.get("label") == "set in the scene" and with_tool.has_method("report") and with_tool.call("report") == "set in the scene ready",
+		str(with_tool.get("label")))
+
+
+## A C# script opened in Godot's own script editor (no external editor is set in this test).
+func _script_in_the_editor(current: Script) -> void:
+	_check("script_editor.opens_the_file", current != null and current.resource_path == SCRIPT_PLAIN)
+	var editor := EditorInterface.get_script_editor().get_current_editor()
+	if current == null or editor == null or editor.get_base_editor() == null:
+		_check("script_editor.shows_the_text", false)
+		return
+	var text_editor: CodeEdit = editor.get_base_editor()
+	_check("script_editor.shows_the_text", text_editor.text.contains("public partial class ScriptEditorProbe : Node3D"))
+	# The words of C# have their own color: a line with keywords has more than one color.
+	var line := -1
+	for i in text_editor.get_line_count():
+		if text_editor.get_line(i).begins_with("public partial class"):
+			line = i
+	var colors := {}
+	if line >= 0 and text_editor.syntax_highlighter != null:
+		var regions: Dictionary = text_editor.syntax_highlighter.get_line_syntax_highlighting(line)
+		for column in regions:
+			colors[regions[column].get("color")] = true
+	_check("script_editor.highlights_keywords", colors.size() >= 2, str(colors.size()))

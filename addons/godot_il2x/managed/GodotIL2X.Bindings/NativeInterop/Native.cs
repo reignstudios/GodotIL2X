@@ -71,6 +71,15 @@ internal static unsafe class Native
     public static delegate* unmanaged[Cdecl]<void*, void*, void*, void> ObjectSetInstance;
     public static delegate* unmanaged[Cdecl]<void*, void*, void*, byte> ObjectGetClassName;
     public static delegate* unmanaged[Cdecl]<void*, void*, void*> ObjectCastTo;
+
+    /// <summary>ScriptInstance *(const GDExtensionScriptInstanceInfo3 *p_info, void *p_instance_data): Godot keeps the address of the info.</summary>
+    public static delegate* unmanaged[Cdecl]<GDExtensionScriptInstanceInfo3*, void*, void*> ScriptInstanceCreate3;
+    /// <summary>ScriptInstance *(Object *p_language, Object *p_script, Object *p_owner): Godot's own stand-in for an instance, which keeps values and runs no code.</summary>
+    public static delegate* unmanaged[Cdecl]<void*, void*, void*, void*> PlaceholderScriptInstanceCreate;
+    /// <summary>void (ScriptInstance *p_placeholder, const Array *p_properties, const Dictionary *p_values)</summary>
+    public static delegate* unmanaged[Cdecl]<void*, void*, void*, void> PlaceholderScriptInstanceUpdate;
+    /// <summary>void (Object *p_object, ScriptInstance *p_script_instance): deletes the instance the object had.</summary>
+    public static delegate* unmanaged[Cdecl]<void*, void*, void> ObjectSetScriptInstance;
     public static delegate* unmanaged[Cdecl]<ulong, void*> ObjectGetInstanceFromId;
     public static delegate* unmanaged[Cdecl]<void*, ulong> ObjectGetInstanceId;
 
@@ -142,6 +151,10 @@ internal static unsafe class Native
         ObjectSetInstance = (delegate* unmanaged[Cdecl]<void*, void*, void*, void>)Proc("object_set_instance");
         ObjectGetClassName = (delegate* unmanaged[Cdecl]<void*, void*, void*, byte>)Proc("object_get_class_name");
         ObjectCastTo = (delegate* unmanaged[Cdecl]<void*, void*, void*>)Proc("object_cast_to");
+        ScriptInstanceCreate3 = (delegate* unmanaged[Cdecl]<GDExtensionScriptInstanceInfo3*, void*, void*>)Proc("script_instance_create3");
+        PlaceholderScriptInstanceCreate = (delegate* unmanaged[Cdecl]<void*, void*, void*, void*>)Proc("placeholder_script_instance_create");
+        PlaceholderScriptInstanceUpdate = (delegate* unmanaged[Cdecl]<void*, void*, void*, void>)Proc("placeholder_script_instance_update");
+        ObjectSetScriptInstance = (delegate* unmanaged[Cdecl]<void*, void*, void>)Proc("object_set_script_instance");
         ObjectGetInstanceFromId = (delegate* unmanaged[Cdecl]<ulong, void*>)Proc("object_get_instance_from_id");
         ObjectGetInstanceId = (delegate* unmanaged[Cdecl]<void*, ulong>)Proc("object_get_instance_id");
 
