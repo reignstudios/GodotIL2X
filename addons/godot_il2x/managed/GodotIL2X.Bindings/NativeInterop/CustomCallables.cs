@@ -56,6 +56,39 @@ internal static unsafe class CustomCallables
     private static readonly List<CustomCallable?> s_entries = new List<CustomCallable?>();
     private static readonly List<int> s_freeIndexes = new List<int>();
     private static int s_live;
+    // In the editor on .NET, where the C# code is loaded again after a build: Godot gets
+    // functions that stay in the process, and each callable carries the number of the load
+    // it belongs to (see the loader). Null everywhere else.
+    private static void** s_gate;
+    private static long s_generation;
+
+    /// <summary>What Godot keeps for a callable when there is a gate.</summary>
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GateBlock
+    {
+        public long Generation;
+        public void* Userdata;
+    }
+
+    public static void Init()
+    {
+        void** services = Native.ReloadServices;
+        if (services == null)
+        {
+            return;
+        }
+        void** own = stackalloc void*[7];
+        own[0] = (delegate* unmanaged[Cdecl]<void*, void**, long, void*, GDExtensionCallError*, void>)&Call;
+        own[1] = (delegate* unmanaged[Cdecl]<void*, byte>)&IsValid;
+        own[2] = (delegate* unmanaged[Cdecl]<void*, void>)&Free;
+        own[3] = (delegate* unmanaged[Cdecl]<void*, uint>)&Hash;
+        own[4] = (delegate* unmanaged[Cdecl]<void*, void*, byte>)&Equal;
+        own[5] = (delegate* unmanaged[Cdecl]<void*, byte*, void*, void>)&ToText;
+        own[6] = (delegate* unmanaged[Cdecl]<void*, byte*, long>)&GetArgumentCount;
+        ((delegate* unmanaged[Cdecl]<void**, void>)services[8])(own);
+        s_generation = (long)(nint)services[0];
+        s_gate = services + 1;
+    }
 
     public static int LiveCount
     {
@@ -90,18 +123,37 @@ internal static unsafe class CustomCallables
         }
 
         GDExtensionCallableCustomInfo2 info = default;
-        info.CallableUserdata = (void*)(nint)(index + 1);
         info.Token = Native.Library;
         // A delegate on a Godot object belongs to that object: Godot drops the callable with it.
         GodotObject? belongs = entry.Belongs;
         info.ObjectId = GodotObject.IsInstanceValid(belongs) ? belongs!.GetInstanceId() : 0;
-        info.CallFunc = &Call;
-        info.IsValidFunc = &IsValid;
-        info.FreeFunc = &Free;
-        info.HashFunc = &Hash;
-        info.EqualFunc = &Equal;
-        info.ToStringFunc = &ToText;
-        info.GetArgumentCountFunc = &GetArgumentCount;
+        void** gate = s_gate;
+        if (gate != null)
+        {
+            // Freed by the gate, when Godot lets the callable go.
+            var block = (GateBlock*)NativeMemory.Alloc((nuint)sizeof(GateBlock));
+            block->Generation = s_generation;
+            block->Userdata = (void*)(nint)(index + 1);
+            info.CallableUserdata = block;
+            info.CallFunc = (delegate* unmanaged[Cdecl]<void*, void**, long, void*, GDExtensionCallError*, void>)gate[0];
+            info.IsValidFunc = (delegate* unmanaged[Cdecl]<void*, byte>)gate[1];
+            info.FreeFunc = (delegate* unmanaged[Cdecl]<void*, void>)gate[2];
+            info.HashFunc = (delegate* unmanaged[Cdecl]<void*, uint>)gate[3];
+            info.EqualFunc = (delegate* unmanaged[Cdecl]<void*, void*, byte>)gate[4];
+            info.ToStringFunc = (delegate* unmanaged[Cdecl]<void*, byte*, void*, void>)gate[5];
+            info.GetArgumentCountFunc = (delegate* unmanaged[Cdecl]<void*, byte*, long>)gate[6];
+        }
+        else
+        {
+            info.CallableUserdata = (void*)(nint)(index + 1);
+            info.CallFunc = &Call;
+            info.IsValidFunc = &IsValid;
+            info.FreeFunc = &Free;
+            info.HashFunc = &Hash;
+            info.EqualFunc = &Equal;
+            info.ToStringFunc = &ToText;
+            info.GetArgumentCountFunc = &GetArgumentCount;
+        }
         Native.CallableCustomCreate2(destination, &info);
     }
 
@@ -109,6 +161,12 @@ internal static unsafe class CustomCallables
     public static CustomCallable? Find(NativeCallable* callable)
     {
         void* userdata = Native.CallableCustomGetUserdata(callable, Native.Library);
+        if (userdata != null && s_gate != null)
+        {
+            // A callable of C# code that was loaded before this code is not one of ours.
+            var block = (GateBlock*)userdata;
+            userdata = block->Generation == s_generation ? block->Userdata : null;
+        }
         return userdata == null ? null : Get(userdata);
     }
 

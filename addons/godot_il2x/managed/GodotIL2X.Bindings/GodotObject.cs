@@ -663,6 +663,45 @@ public unsafe partial class GodotObject : IDisposable
         }
     }
 
+    /// <summary>
+    /// As <see cref="ReleaseAllTies"/>, for the instances of the C# classes that were registered
+    /// from the given one on (the classes of the editor, which go before the others).
+    /// </summary>
+    internal static void ReleaseInstanceTies(int firstExtensionIndex)
+    {
+        KeyValuePair<nint, bool>[] ties;
+        lock (s_tiesLock)
+        {
+            ties = new KeyValuePair<nint, bool>[s_ties.Count];
+            int index = 0;
+            foreach (KeyValuePair<nint, bool> tie in s_ties)
+            {
+                ties[index++] = tie;
+            }
+        }
+        for (int i = 0; i < ties.Length; i++)
+        {
+            bool stillThere;
+            lock (s_tiesLock)
+            {
+                stillThere = s_ties.ContainsKey(ties[i].Key);
+            }
+            if (!stillThere)
+            {
+                continue;
+            }
+            void* binding = Native.ObjectGetInstanceBinding((void*)ties[i].Key, Native.Library, null);
+            if (binding != null && GCHandle.FromIntPtr((nint)binding).Target is GodotObject target && target._instanceHandle.IsAllocated)
+            {
+                ClassInfo info = target.GetGodotClassInfo();
+                if (info.IsExtension && info.ExtensionIndex >= firstExtensionIndex)
+                {
+                    ReleaseTie((void*)ties[i].Key, ties[i].Value);
+                }
+            }
+        }
+    }
+
     /// <summary>The number of Godot objects that are tied to a C# object now.</summary>
     internal static int TieCount
     {

@@ -809,6 +809,10 @@ public static unsafe partial class ClassRegistrar
         {
             return;
         }
+        // An instance that is still there loses its class here. When the editor loads the C#
+        // code again, Godot takes the C# object from it at once: the reference that object
+        // holds has to be given back before.
+        GodotObject.ReleaseInstanceTies(s_firstEditorClass);
         for (int i = s_extensionClasses.Count - 1; i >= s_firstEditorClass; i--)
         {
             ClassInfo info = s_extensionClasses[i];

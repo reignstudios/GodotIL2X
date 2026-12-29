@@ -57,6 +57,7 @@ public static unsafe class ExtensionMain
             s_initialized = true;
             Marshalling.Init();
             PackedArrays.Init();
+            CustomCallables.Init();
 
             var init = (GDExtensionInitialization*)initialization;
             init->MinimumInitializationLevel = LevelScene;
@@ -165,6 +166,15 @@ public static unsafe class ExtensionMain
             else if (level == LevelCore)
             {
                 s_initialized = false;
+                // Godot may keep this extension and load its library again (the editor after a
+                // build): it must not call the frame function of code that is gone.
+                if (s_mainLoopCallbacks != null)
+                {
+                    s_mainLoopCallbacks->FrameFunc = null;
+                    Native.RegisterMainLoopCallbacks(Native.Library, s_mainLoopCallbacks);
+                    NativeMemory.Free(s_mainLoopCallbacks);
+                    s_mainLoopCallbacks = null;
+                }
             }
         }
         catch (Exception exception)

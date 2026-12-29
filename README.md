@@ -67,6 +67,8 @@ Instead of passing `-Godot <godot>` and `-IL2X <il2x>` each time you can set the
    <godot> --headless --path . --import
    ```
 
+These commands are for the first time. **From then on the editor builds**: pressing Play builds first, and Project > Tools > "C#: Build" builds without playing (see "Build and run"). The part of the addon that does this is C# itself, which is why the first build is a command.
+
 If you use git, ignore what is built: `.godot/`, `bin/`, `obj/`, `/export/` and `/addons/godot_il2x/native/godot_api/`.
 
 ## A first class
@@ -117,7 +119,7 @@ public partial class Spinner : Node3D
 }
 ```
 
-Run `dotnet build`, then start the editor (or restart it, if it was open). `Spinner` is now in the "Create New Node" dialog, below `Node3D`. Add one to a scene: the inspector shows "Turns Per Second" with a slider, the Node dock shows the signal `turned`, and the editor's help (F1, search for "Spinner") shows what the doc comments say.
+Build: in the editor choose Project > Tools > "C#: Build" (or run `dotnet build` in a terminal and click into the editor's window again). `Spinner` is now in the "Create New Node" dialog, below `Node3D`. Add one to a scene: the inspector shows "Turns Per Second" with a slider, the Node dock shows the signal `turned`, and the editor's help (F1, search for "Spinner") shows what the doc comments say.
 
 To GDScript it is a class like any other:
 
@@ -160,7 +162,7 @@ public partial class Enemy : CharacterBody3D
 }
 ```
 
-The C# project picks the file up by itself. **Until the next build the script does nothing**: the editor says once that the class is not built, and the node keeps the values you give it. After `dotnet build` the script runs in the game, and after a restart the editor shows its exported properties.
+The C# project picks the file up by itself. **Until the next build the script does nothing**: the editor says once that the class is not built, and the node keeps the values you give it. Build (Project > Tools > "C#: Build", or just press Play): the game runs the script, and the editor shows its exported properties in the inspector at once.
 
 A scene file has the node with its class of the engine and the script:
 
@@ -183,16 +185,38 @@ Opening a script from the editor follows Editor Settings > Text Editor > Externa
 
 ## Build and run
 
-**On .NET** (the setting a project starts with):
+### In the editor
+
+- **Play (F5) builds first.** The editor saves, builds the C# project, and starts the game with the new code. While it builds the editor waits (a few seconds).
+- **A build that fails stops Play.** The errors are listed in the panel "C# Build" at the bottom of the editor, with file, line and column, and printed in the Output panel. A double click on one opens the file at that line (in the external editor of Editor Settings > Text Editor > External, if one is set).
+- **Project > Tools > "C#: Build"** builds without playing.
+- **A build made elsewhere** (`dotnet build` in a terminal, a build in your code editor) is taken when the editor's window gets the focus again.
+
+**After a build the editor loads the new C# code by itself, without a restart.** A script or class you just wrote is there: it can be attached or added, the inspector shows its exported properties, and the help has its doc comments. For what was open already:
+
+- **Nodes and resources keep their values.** A property that is still there with the same type keeps what you set; a new one has its default value; one that is gone, or has another type now, is dropped.
+- **A `[Tool]` class runs its new code.** Its objects are made again: the constructor runs and the exported values are put back, but `_Ready` is not called again, and fields that are not exported start fresh.
+- **A plugin written in C#** is taken out (`_ExitTree`) and put in again (`_EnterTree`).
+- **Two changes need a restart of the editor**, and Godot says so in the Output panel: a class that derives from another class of Godot than before, and `[Tool]` put on a class or taken off it.
+
+### Which runtime
+
+`addons/godot_il2x/godot_il2x.cfg` says which runtime **the game** runs on: `runtime = dotnet` (what a project starts with) or `runtime = il2x`. It holds for the game played from the editor and is what you test before you export.
+
+**The editor itself always runs C# on .NET**, whichever the game uses: only .NET can let go of code it has loaded and load the next build. The first line Godot prints says what runs: `GodotIL2X: Godot Engine v4.8.stable.official, runtime: dotnet` for a game, and `runtime: dotnet in the editor, il2x for the game` in the editor of a project on IL2X.
+
+**With `runtime = il2x`** Play publishes with IL2X before it starts the game, when a source file is newer than the game library. That takes longer than a .NET build (twenty seconds and more). The editor has to know where the IL2X compiler is: Editor Settings > Godot Il2x > Il2x Compiler Path, or the environment variable `IL2X`. The line `il2x_compiler = clang` (or `llvm`) in `godot_il2x.cfg` chooses IL2X's other two ways to build; without it the editor uses `msvc`.
+
+A good way to work: keep `runtime = dotnet` while you write the game, where a build takes seconds, and switch to `il2x` to test and to export.
+
+### From a terminal
 
 ```powershell
 dotnet build
 <godot> --path .
 ```
 
-Running the game from the editor (F5) is the same. The game is a new process each time, so it always runs the last build. The editor itself loads your classes when it starts: **after a build, restart the editor** to see a new class, a new exported property or a changed `[Tool]` class there. You can build while the editor is open.
-
-**On IL2X:**
+builds and runs on .NET. For IL2X:
 
 ```powershell
 addons/godot_il2x/tools/publish.ps1 -IL2X <il2x>
@@ -200,11 +224,9 @@ $env:GODOT_IL2X_RUNTIME = 'il2x'
 <godot> --path .
 ```
 
-The first line compiles your C# to the native game library (`addons/godot_il2x/bin/godot_il2x_game.dll`), which takes about twenty seconds. `-Compiler clang` or `-Compiler llvm` use IL2X's other two ways to build it. The second line chooses the runtime for this PowerShell window. To choose it for the project, write `runtime = il2x` into `addons/godot_il2x/godot_il2x.cfg`. Close the editor before you publish while the project runs on IL2X: the editor holds the game library open.
+The first line compiles your C# to the native game library (`addons/godot_il2x/bin/godot_il2x_game.dll`); `-Compiler clang` or `-Compiler llvm` use IL2X's other two ways to build it. The second line chooses the runtime of the game for this PowerShell window, in place of the line in `godot_il2x.cfg`. A game that still runs holds the game library open: close it before you publish.
 
-The first line Godot prints says which runtime runs: `GodotIL2X: Godot Engine v4.8.stable.official, runtime: dotnet`.
-
-A good way to work: build and run on .NET while you write the game, where a build takes seconds and a debugger can attach, and publish with IL2X to test and to export.
+To run the editor itself on IL2X, write `editor_runtime = il2x` into `godot_il2x.cfg` (or set the environment variable `GODOT_IL2X_EDITOR_RUNTIME`). IL2X cannot load a library a second time, so that editor has to be restarted after each build, and says so.
 
 ## Export a game
 
@@ -318,15 +340,19 @@ Code written for Godot's C# mostly reads the same here: the classes, methods, pr
 - **A node with a C# script is not of the script's class to GDScript** (`node is Enemy` is false there); a node of the node type is.
 - **Names inside Godot are snake_case.** GDScript, `Call("take_damage")`, signal names in a scene file and animation tracks use `max_speed`, not `MaxSpeed`. Use the generated names to be safe: `MethodName.TakeDamage`, `PropertyName.MaxSpeed`, `SignalName.HealthChanged`.
 - **`[Export]` also marks methods, constants and enums.** In Godot's C# every public method is visible to GDScript; here only what is marked.
-- **Restart the editor after a build** to see changed classes in the editor. There is no reload while it runs.
-- **Building is a command** (`dotnet build`, or `publish.ps1`), not a button of the editor. So is exporting.
+- **The editor always runs C# on .NET**, also for a game that runs on IL2X. It builds on Play and loads the build without a restart, as Godot's C# does; the very first build of a project is a command.
+- **After a build, objects of `[Tool]` classes are made again**: the exported values are kept, other fields are not, and `_Ready` is not called again.
+- **Exporting is a command** (`publish.ps1`), not a button of the editor.
 - **There is no `[GlobalClass]`**: every C# class is in the editor's dialogs under its name, a resource class too, as a class of Godot and not as a named script.
 - Text for a `StringName` or `NodePath` is converted once and kept. Methods that take any number of arguments take them one by one without an array.
 
 ## Known limits
 
 - **Windows x64 only.** macOS, Linux and the web are planned, in that order.
-- **No reload in the editor**: a build shows there after a restart.
+- **Two changes need a restart of the editor**: another base class for a class that exists, and `[Tool]` added or removed. Everything else is loaded after a build.
+- **Each build the editor loads leaves memory behind until the editor is closed**: 13 KB for a C# class on average (Godot keeps the old table of a class that is registered again), 2.3 MB a build for the 180 classes of the test project. An editor that is closed in the same moment it loads a build can crash while closing (Godot is still making its help pages); nothing is lost by it.
+- **After an update of the addon, close the editor and build once in a terminal** (`dotnet build`): the editor holds the addon's loader file open, and a build that has to write it fails with "The file is locked by Godot Engine".
+- **The signal dock of the editor cannot write a new C# method** for a connection: write the method, mark it `[Export]`, build, and pick it.
 - **No hook in Godot's export dialog**: a game is exported with the command.
 - **No debugger setup is provided**, and attaching a .NET debugger to the Godot process is not tested. Under IL2X the game is native code.
 - **IL2X has its own core library**, which is smaller than .NET's, and it has no stack traces. Code that uses reflection, `dynamic`, or a part of .NET it does not have fails at build time (the build uses `--strict`), not in the game. Known today: `Task.WhenAll(a, b)` with separate arguments does not build; pass an array.

@@ -32,6 +32,10 @@ public static unsafe class ScriptBridge
 
     private static GDExtensionScriptInstanceInfo3* s_info;
 
+    // The objects that have a C# script: what Godot holds for each (the data of a script
+    // instance, or the address of a stand-in) with the id of the object.
+    private static readonly Dictionary<nint, ulong> s_attached = new Dictionary<nint, ulong>();
+
     /// <summary>Called when Godot takes the C# classes away: at the end of the program, and in the editor before it loads a new build.</summary>
     public static Action? Stopping;
 
@@ -204,6 +208,21 @@ public static unsafe class ScriptBridge
         return result;
     }
 
+    /// <summary>The Variant types of the exported properties, in the order of <see cref="PropertyNames"/>. 0 is any value.</summary>
+    public static int[] PropertyTypes(ClassInfo info)
+    {
+        var types = new List<int>();
+        List<ScriptProperty> properties = ClassRegistrar.MembersOf(info).PropertyList;
+        for (int i = 0; i < properties.Count; i++)
+        {
+            if (properties[i].Entry.Kind == PropertyEntry.Property)
+            {
+                types.Add(properties[i].Entry.Info.Type);
+            }
+        }
+        return types.ToArray();
+    }
+
     /// <summary>The names of the exported properties.</summary>
     public static string[] PropertyNames(ClassInfo info)
     {
@@ -331,6 +350,10 @@ public static unsafe class ScriptBridge
         data[0] = handle;
         data[1] = tie.Script;
         data[2] = tie.Language;
+        lock (s_attached)
+        {
+            s_attached[(nint)data] = Native.ObjectGetInstanceId(ownerPtr);
+        }
         return Native.ScriptInstanceCreate3(Info(), data);
     }
 
@@ -341,7 +364,87 @@ public static unsafe class ScriptBridge
     /// </summary>
     public static void* CreatePlaceholder(GodotObject language, GodotObject script, GodotObject owner)
     {
-        return Native.PlaceholderScriptInstanceCreate(language.NativePtr, script.NativePtr, owner.NativePtr);
+        void* ownerPtr = owner.NativePtr;
+        void* placeholder = Native.PlaceholderScriptInstanceCreate(language.NativePtr, script.NativePtr, ownerPtr);
+        if (placeholder != null)
+        {
+            lock (s_attached)
+            {
+                s_attached[(nint)placeholder] = Native.ObjectGetInstanceId(ownerPtr);
+            }
+        }
+        return placeholder;
+    }
+
+    /// <summary>Godot deleted a stand-in.</summary>
+    public static void ForgetPlaceholder(void* placeholder)
+    {
+        lock (s_attached)
+        {
+            s_attached.Remove((nint)placeholder);
+        }
+    }
+
+    /// <summary>
+    /// True where the C# code can be loaded again while Godot runs: in the editor on .NET.
+    /// There Godot takes the C# classes away and gives them back with the code of the last build.
+    /// </summary>
+    public static bool CanReload => Native.ReloadServices != null;
+
+    /// <summary>
+    /// Before the editor loads the C# code again. Every object that runs a C# script gets
+    /// Godot's stand-in in its place, with the values of its exported properties: nothing of
+    /// the code that goes may be called any more. Returns the ids of all objects that have a
+    /// C# script, as a stand-in or not; the code that comes gives them their instances back.
+    /// </summary>
+    public static long[] DetachForReload()
+    {
+        ulong[] owners;
+        lock (s_attached)
+        {
+            owners = new ulong[s_attached.Count];
+            s_attached.Values.CopyTo(owners, 0);
+        }
+        var ids = new long[owners.Length];
+        for (int i = 0; i < owners.Length; i++)
+        {
+            ids[i] = (long)owners[i];
+            try
+            {
+                GodotObject? owner = GodotObject.InstanceFromId(owners[i]);
+                if (owner != null && owner.ScriptTie is ScriptTie tie)
+                {
+                    ReplaceWithPlaceholder(owner, tie);
+                }
+            }
+            catch (Exception exception)
+            {
+                ErrorReporting.Report(exception, "the stand-in of a C# script instance");
+            }
+        }
+        return ids;
+    }
+
+    private static void ReplaceWithPlaceholder(GodotObject owner, ScriptTie tie)
+    {
+        void* ownerPtr = owner.NativePtr;
+        using Collections.Array properties = PropertyList(tie.Info);
+        using var values = new Collections.Dictionary();
+        string[] names = PropertyNames(tie.Info);
+        for (int i = 0; i < names.Length; i++)
+        {
+            var name = new StringName(names[i]);
+            values[name] = owner.Get(name);
+        }
+        void* placeholder = Native.PlaceholderScriptInstanceCreate(tie.Language, tie.Script, ownerPtr);
+        if (placeholder == null)
+        {
+            return;
+        }
+        // The stand-in keeps the values that differ from the default values.
+        UpdatePlaceholder(placeholder, properties, values);
+        // Godot deletes the instance it had: "owner" stands for nothing from here on.
+        Native.ObjectSetScriptInstance(ownerPtr, placeholder);
     }
 
     /// <summary>Gives a stand-in the list of properties (dictionaries, see <see cref="PropertyList"/>) and the default values by name.</summary>
@@ -893,6 +996,10 @@ public static unsafe class ScriptBridge
         {
             void** data = (void**)instance;
             void* script = data[1];
+            lock (s_attached)
+            {
+                s_attached.Remove((nint)instance);
+            }
             GodotObject.ScriptInstanceFreed(data[0]);
             NativeMemory.Free(data);
             if (script != null && GodotObject.Unreference(script))

@@ -23,4 +23,32 @@ public static class CSharpRuntime
             return s_name;
         }
     }
+
+    /// <summary>
+    /// How many times the C# code was loaded into this process: 1 in a game. Godot's editor
+    /// loads the C# code again after each build it takes, and counts up.
+    /// </summary>
+    public static unsafe long LoadCount
+    {
+        get
+        {
+            void** services = Native.ReloadServices;
+            return services == null ? 1 : (long)(nint)services[0];
+        }
+    }
+
+    /// <summary>
+    /// How many earlier loads of the C# code are still in memory, after a collection: 0 in a
+    /// game, and in the editor 0 when everything of the code before the last build was let go.
+    /// A number that grows with every build means that something holds old code: a thread
+    /// that still runs it, or one of its objects that something of .NET itself refers to.
+    /// </summary>
+    public static unsafe int EarlierLoadsInMemory
+    {
+        get
+        {
+            void** services = Native.ReloadServices;
+            return services == null ? 0 : ((delegate* unmanaged[Cdecl]<int>)services[9])();
+        }
+    }
 }

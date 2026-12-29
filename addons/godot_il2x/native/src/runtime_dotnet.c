@@ -14,8 +14,10 @@
 #include <string.h>
 
 /* GodotIL2X.Loader.Entry.LoadGame: paths and messages are UTF-8 on every platform.
- * Returns the address of godot_il2x_init, or NULL with the reason in r_error. */
-typedef void *(CORECLR_DELEGATE_CALLTYPE *loader_load_game_fn)(const char *p_assembly_path, char *r_error, int32_t p_error_capacity);
+ * Returns the address of godot_il2x_init, or NULL with the reason in r_error.
+ * With p_reloadable the code can be let go and loaded again: the call lets go of what an
+ * earlier call loaded, and r_services gets the table the C# code needs for that. */
+typedef void *(CORECLR_DELEGATE_CALLTYPE *loader_load_game_fn)(const char *p_assembly_path, int32_t p_reloadable, void ***r_services, char *r_error, int32_t p_error_capacity);
 
 #define LOADER_ASSEMBLY PSTR("GodotIL2X.Loader.dll")
 #define LOADER_CONFIG PSTR("GodotIL2X.Loader.runtimeconfig.json")
@@ -138,7 +140,12 @@ static bool dotnet_start(void) {
 	/* 4. The loader loads the game and hands back its entry method. */
 	char error[2048];
 	error[0] = '\0';
-	void *entry = load_game(utf8, error, (int32_t)sizeof(error));
+	/* In the editor the C# code is loaded so that it can be loaded again after a build.
+	 * When Godot loads this library again, .NET is running already: hostfxr then gives
+	 * the running runtime, and the loader, which stayed, lets go of the old code. */
+	void **services = NULL;
+	void *entry = load_game(utf8, gdil2x_in_editor() ? 1 : 0, &services, error, (int32_t)sizeof(error));
+	gdil2x_set_reload_services(entry != NULL ? services : NULL);
 	if (entry == NULL) {
 		gdil2x_error("GodotIL2X: the game's C# assembly could not be loaded. No C# class is available.\n%s", error);
 		return false;

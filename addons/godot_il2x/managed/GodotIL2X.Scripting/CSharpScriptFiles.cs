@@ -10,6 +10,11 @@ namespace Godot;
 [Tool]
 public partial class CSharpScriptLoader : ResourceFormatLoader
 {
+    public CSharpScriptLoader()
+    {
+        CSharpLanguage.Found(this);
+    }
+
     public override string[] _GetRecognizedExtensions() => new[] { "cs" };
 
     public override bool _RecognizePath(string path, StringName type) => CSharpSource.IsScriptFile(path);
@@ -37,6 +42,11 @@ public partial class CSharpScriptLoader : ResourceFormatLoader
 [Tool]
 public partial class CSharpScriptSaver : ResourceFormatSaver
 {
+    public CSharpScriptSaver()
+    {
+        CSharpLanguage.Found(this);
+    }
+
     public override bool _Recognize(Resource resource) => resource is CSharpScript;
 
     public override string[] _GetRecognizedExtensions(Resource resource)

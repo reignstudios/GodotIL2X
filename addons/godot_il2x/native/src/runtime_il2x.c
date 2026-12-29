@@ -25,6 +25,7 @@ typedef void(IL2X_CALL *il2x_shutdown_fn)(void);
 #define START_TIMEOUT_MS 30000
 #define STOP_TIMEOUT_MS 5000
 
+#define STARTED_MARK "GODOT_IL2X_STARTED_IL2X"
 #define PUBLISH_HINT "Publish the game with IL2X first: run addons/godot_il2x/tools/publish.ps1 in the project folder."
 
 static il2x_main_fn s_main = NULL;
@@ -50,6 +51,15 @@ static void run_program(void *p_userdata) {
 }
 
 static bool il2x_start(void) {
+	/* The editor loaded this library again (it does that when the file changed). The game
+	 * library of IL2X is still in the process, and its program has ended: it cannot be
+	 * started a second time. The mark is an environment variable of this process, because
+	 * nothing of this library outlives its unloading. */
+	char started[8];
+	if (gdil2x_platform_getenv(STARTED_MARK, started, sizeof(started))) {
+		gdil2x_error("GodotIL2X: the C# code runs on IL2X in this editor, and IL2X cannot load it a second time. No C# class is available until the editor is restarted.");
+		return false;
+	}
 	const pchar *library_dir = gdil2x_library_dir();
 	pchar game_path[GDIL2X_PATH_MAX];
 	pchar game_relative[GDIL2X_PATH_MAX];
@@ -99,6 +109,7 @@ static bool il2x_start(void) {
 	switch (gdil2x_platform_worker_wait_ready(s_worker, START_TIMEOUT_MS)) {
 		case GDIL2X_WAIT_READY:
 			s_running = true;
+			gdil2x_platform_setenv(STARTED_MARK, "1");
 			return true;
 		case GDIL2X_WAIT_ENDED:
 			gdil2x_error("GodotIL2X: the Main of the game's IL2X library returned %d without reporting that it runs. No C# class is available. The game's Main must call Godot.NativeInterop.ExtensionMain.ProgramMain; remove a Main of your own, or call it from there.", s_main_result);

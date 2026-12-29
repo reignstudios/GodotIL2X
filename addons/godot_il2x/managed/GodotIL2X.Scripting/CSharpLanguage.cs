@@ -20,6 +20,12 @@ public partial class CSharpLanguage : ScriptLanguageExtension
     /// <summary>The name of the script class inside Godot, and of its icon in the editor.</summary>
     public const string ScriptType = "CSharpScript";
 
+    // On Godot's Engine object while the language is registered: the editor keeps the
+    // language, the loader and the saver through a load of new C# code.
+    private const string RegisteredMark = "godot_il2x_csharp_language";
+    // On the language object through such a load: the ids of the objects that have a C# script.
+    private const string ReloadOwners = "godot_il2x_script_owners";
+
     private static CSharpLanguage? s_instance;
     private static CSharpScriptLoader? s_loader;
     private static CSharpScriptSaver? s_saver;
@@ -28,23 +34,42 @@ public partial class CSharpLanguage : ScriptLanguageExtension
     /// <summary>The one language object, or null when Godot did not take it.</summary>
     public static CSharpLanguage? Instance => s_instance;
 
+    internal static void Found(CSharpScriptLoader loader) => s_loader ??= loader;
+
+    internal static void Found(CSharpScriptSaver saver) => s_saver ??= saver;
+
+    public CSharpLanguage()
+    {
+        // There is one: the one Start makes, or after the editor loaded the C# code again,
+        // the C# object that is made for the language object Godot kept.
+        s_instance ??= this;
+    }
+
     /// <summary>Called by the entry code of the game, after its classes were registered.</summary>
     public static void Start()
     {
+        ScriptBridge.Stopping = Stop;
+        if (ScriptBridge.CanReload && Engine.Singleton.HasMeta(RegisteredMark))
+        {
+            // The editor loaded the C# code again. Godot still has the language, the loader and
+            // the saver, and makes their C# objects anew; then the language hears of it (see _Notification).
+            return;
+        }
         var language = new CSharpLanguage();
         Error error = Engine.RegisterScriptLanguage(language);
         if (error != Error.Ok)
         {
+            s_instance = null;
             language.Free();
             GD.PushError("GodotIL2X: Godot did not take C# as a script language (" + error + "). Is this the .NET build of Godot? It has its own C#, and GodotIL2X is for the standard build. The C# classes work; .cs files cannot be attached as scripts.");
             return;
         }
-        s_instance = language;
-        s_loader = new CSharpScriptLoader();
-        ResourceLoader.AddResourceFormatLoader(s_loader);
-        s_saver = new CSharpScriptSaver();
-        ResourceSaver.AddResourceFormatSaver(s_saver);
-        ScriptBridge.Stopping = Stop;
+        ResourceLoader.AddResourceFormatLoader(new CSharpScriptLoader());
+        ResourceSaver.AddResourceFormatSaver(new CSharpScriptSaver());
+        if (ScriptBridge.CanReload)
+        {
+            Engine.Singleton.SetMeta(RegisteredMark, true);
+        }
     }
 
     private static void Stop()
@@ -53,13 +78,70 @@ public partial class CSharpLanguage : ScriptLanguageExtension
         {
             return;
         }
-        ResourceLoader.RemoveResourceFormatLoader(s_loader!);
-        ResourceSaver.RemoveResourceFormatSaver(s_saver!);
+        if (ScriptBridge.CanReload && !s_finished)
+        {
+            // Godot goes on (it has not told its languages that the program ends): the editor
+            // loads the C# code again. Everything stays registered, and no object keeps an
+            // instance made of the code that goes.
+            long[] owners = ScriptBridge.DetachForReload();
+            s_instance.SetMeta(ReloadOwners, owners);
+            return;
+        }
+        if (Engine.Singleton.HasMeta(RegisteredMark))
+        {
+            Engine.Singleton.RemoveMeta(RegisteredMark);
+        }
+        if (s_loader != null)
+        {
+            ResourceLoader.RemoveResourceFormatLoader(s_loader);
+        }
+        if (s_saver != null)
+        {
+            ResourceSaver.RemoveResourceFormatSaver(s_saver);
+        }
         s_loader = null;
         s_saver = null;
         Engine.UnregisterScriptLanguage(s_instance);
         s_instance.Free();
         s_instance = null;
+    }
+
+    public override void _Notification(int what)
+    {
+        if (what == (int)NotificationExtensionReloaded)
+        {
+            ScriptsAfterReload();
+        }
+    }
+
+    /// <summary>
+    /// The editor loaded the C# code again, and every class is back. The objects that had a C# script
+    /// get an instance of the new code: one that runs for a class with [Tool], Godot's stand-in
+    /// otherwise, with the values that still fit.
+    /// </summary>
+    private void ScriptsAfterReload()
+    {
+        if (!HasMeta(ReloadOwners))
+        {
+            return;
+        }
+        long[] owners = GetMeta(ReloadOwners).AsInt64Array();
+        RemoveMeta(ReloadOwners);
+        for (int i = 0; i < owners.Length; i++)
+        {
+            try
+            {
+                GodotObject? owner = InstanceFromId((ulong)owners[i]);
+                if (owner != null && owner.GetScript().AsGodotObject() is CSharpScript script)
+                {
+                    script.Reattach(owner);
+                }
+            }
+            catch (Exception exception)
+            {
+                GD.PushError("C# script: an object did not get its script back after the C# code was loaded again: " + exception.Message);
+            }
+        }
     }
 
     /// <summary>True once Godot has told its script languages that the program ends.</summary>

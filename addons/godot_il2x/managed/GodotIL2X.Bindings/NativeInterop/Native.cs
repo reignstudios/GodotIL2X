@@ -13,6 +13,14 @@ internal static unsafe class Native
 
     private static delegate* unmanaged[Cdecl]<byte*, void*> s_getProcAddress;
 
+    /// <summary>
+    /// The table of a runtime that can load the C# code again while the editor runs (.NET in
+    /// the editor), or null: [0] the number of this load, [1] to [7] the functions Godot gets
+    /// for a custom callable, [8] takes the seven functions of this code, [9] counts the earlier
+    /// loads that are still in memory.
+    /// </summary>
+    public static void** ReloadServices;
+
     public static delegate* unmanaged[Cdecl]<GDExtensionGodotVersion2*, void> GetGodotVersion2;
     public static delegate* unmanaged[Cdecl]<byte*, byte*, byte*, int, byte, void> PrintError;
     public static delegate* unmanaged[Cdecl]<byte*, byte*, byte*, int, byte, void> PrintWarning;
@@ -176,6 +184,16 @@ internal static unsafe class Native
         EditorAddPlugin = (delegate* unmanaged[Cdecl]<void*, void>)Proc("editor_add_plugin");
         EditorRemovePlugin = (delegate* unmanaged[Cdecl]<void*, void>)Proc("editor_remove_plugin");
         EditorHelpLoadXml = (delegate* unmanaged[Cdecl]<byte*, long, void>)Proc("editor_help_load_xml_from_utf8_chars_and_len");
+
+        // Answered by the native library, not by Godot.
+        byte* name = stackalloc byte[32];
+        const string text = "godot_il2x_reload_services";
+        for (int i = 0; i < text.Length; i++)
+        {
+            name[i] = (byte)text[i];
+        }
+        name[text.Length] = 0;
+        ReloadServices = (void**)s_getProcAddress(name);
     }
 
     /// <summary>

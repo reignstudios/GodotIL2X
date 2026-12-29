@@ -15,6 +15,8 @@ typedef union {
 
 /* Hash of the utility function print in extension_api.json. */
 #define PRINT_HASH 2648703342
+/* Hash of Engine.is_editor_hint in extension_api.json. */
+#define IS_EDITOR_HINT_HASH 36873697
 
 static GDExtensionInterfacePrintError s_print_error = NULL;
 static GDExtensionInterfaceStringNewWithUtf8Chars s_string_new_with_utf8_chars = NULL;
@@ -22,6 +24,7 @@ static GDExtensionVariantFromTypeConstructorFunc s_variant_from_string = NULL;
 static GDExtensionInterfaceVariantDestroy s_variant_destroy = NULL;
 static GDExtensionPtrDestructor s_string_destroy = NULL;
 static GDExtensionPtrUtilityFunction s_print = NULL;
+static bool s_in_editor = false;
 
 static void godot_setup(GDExtensionInterfaceGetProcAddress p_get_proc_address) {
 	s_print_error = (GDExtensionInterfacePrintError)(void *)p_get_proc_address("print_error");
@@ -45,6 +48,30 @@ static void godot_setup(GDExtensionInterfaceGetProcAddress p_get_proc_address) {
 		string_name_new_with_latin1_chars(&name, "print", true);
 		s_print = variant_get_ptr_utility_function(&name, PRINT_HASH);
 	}
+
+	/* Engine.is_editor_hint(): Godot has set it before it loads the first extension. */
+	GDExtensionInterfaceGlobalGetSingleton global_get_singleton = (GDExtensionInterfaceGlobalGetSingleton)(void *)p_get_proc_address("global_get_singleton");
+	GDExtensionInterfaceClassdbGetMethodBind classdb_get_method_bind = (GDExtensionInterfaceClassdbGetMethodBind)(void *)p_get_proc_address("classdb_get_method_bind");
+	GDExtensionInterfaceObjectMethodBindPtrcall object_method_bind_ptrcall = (GDExtensionInterfaceObjectMethodBindPtrcall)(void *)p_get_proc_address("object_method_bind_ptrcall");
+	s_in_editor = false;
+	if (global_get_singleton != NULL && classdb_get_method_bind != NULL && object_method_bind_ptrcall != NULL && string_name_new_with_latin1_chars != NULL) {
+		godot_value class_name;
+		godot_value method_name;
+		string_name_new_with_latin1_chars(&class_name, "Engine", true);
+		string_name_new_with_latin1_chars(&method_name, "is_editor_hint", true);
+		GDExtensionObjectPtr engine = global_get_singleton(&class_name);
+		GDExtensionMethodBindPtr method = classdb_get_method_bind(&class_name, &method_name, IS_EDITOR_HINT_HASH);
+		if (engine != NULL && method != NULL) {
+			godot_value result;
+			result.bytes[0] = 0;
+			object_method_bind_ptrcall(method, engine, NULL, &result);
+			s_in_editor = result.bytes[0] != 0;
+		}
+	}
+}
+
+bool gdil2x_in_editor(void) {
+	return s_in_editor;
 }
 
 void gdil2x_print(const char *p_format, ...) {
@@ -116,7 +143,19 @@ static void load_settings(void) {
 	}
 }
 
-static const gdil2x_runtime *choose_runtime(void) {
+static const gdil2x_runtime *find_runtime(const char *p_name) {
+	size_t count = sizeof(s_runtimes) / sizeof(s_runtimes[0]);
+	for (size_t i = 0; i < count; i++) {
+		if (strcmp(s_runtimes[i]->name, p_name) == 0) {
+			return s_runtimes[i];
+		}
+	}
+	gdil2x_error("GodotIL2X: the runtime \"%s\" is not known to this build of the library.", p_name);
+	return NULL;
+}
+
+/* The runtime of the game: the setting "runtime", or what the files of an exported game say. */
+static const gdil2x_runtime *choose_game_runtime(void) {
 	char from_environment[64];
 	const char *name = gdil2x_config_get("runtime");
 	if (gdil2x_platform_getenv("GODOT_IL2X_RUNTIME", from_environment, sizeof(from_environment))) {
@@ -132,14 +171,23 @@ static const gdil2x_runtime *choose_runtime(void) {
 		gdil2x_error("GodotIL2X: no runtime is chosen. Set \"runtime = dotnet\" or \"runtime = il2x\" in godot_il2x.cfg (in a project: addons/godot_il2x/godot_il2x.cfg; in an exported game: next to the executable).");
 		return NULL;
 	}
-	size_t count = sizeof(s_runtimes) / sizeof(s_runtimes[0]);
-	for (size_t i = 0; i < count; i++) {
-		if (strcmp(s_runtimes[i]->name, name) == 0) {
-			return s_runtimes[i];
-		}
+	return find_runtime(name);
+}
+
+/* The runtime of the editor. It is .NET whatever the game runs on, because the editor
+ * loads the C# code again after a build and only .NET can let go of the code it loaded.
+ * The setting "editor_runtime" names another one; the editor then needs a restart after
+ * each build. */
+static const gdil2x_runtime *choose_editor_runtime(void) {
+	char from_environment[64];
+	const char *name = gdil2x_config_get("editor_runtime");
+	if (gdil2x_platform_getenv("GODOT_IL2X_EDITOR_RUNTIME", from_environment, sizeof(from_environment))) {
+		name = from_environment;
 	}
-	gdil2x_error("GodotIL2X: the runtime \"%s\" is not known to this build of the library.", name);
-	return NULL;
+	if (name == NULL) {
+		return &gdil2x_runtime_dotnet;
+	}
+	return find_runtime(name);
 }
 
 /* ---- What Godot gets when there is no C# to run: an extension that does nothing. ---- */
@@ -180,15 +228,24 @@ static void deinitialize_and_stop(void *p_userdata, GDExtensionInitializationLev
 
 static GDExtensionInterfaceGetProcAddress s_godot_get_proc_address = NULL;
 static const char *s_runtime_name = "";
+static void **s_reload_services = NULL;
 
 /* The name of the runtime that runs the C# code: "dotnet", "il2x", ... */
 static const char *runtime_name(void) {
 	return s_runtime_name;
 }
 
+void gdil2x_set_reload_services(void **p_services) {
+	s_reload_services = p_services;
+}
+
 static GDExtensionInterfaceFunctionPtr get_proc_address(const char *p_function_name) {
 	if (strcmp(p_function_name, "godot_il2x_runtime_name") == 0) {
 		return (GDExtensionInterfaceFunctionPtr)runtime_name;
+	}
+	if (strcmp(p_function_name, "godot_il2x_reload_services") == 0) {
+		/* Not a function: the table of a runtime that can load the C# code again, or NULL. */
+		return (GDExtensionInterfaceFunctionPtr)(void *)s_reload_services;
 	}
 	return s_godot_get_proc_address(p_function_name);
 }
@@ -213,11 +270,20 @@ GDIL2X_EXPORT GDExtensionBool godot_il2x_entry(GDExtensionInterfaceGetProcAddres
 		return true;
 	}
 	load_settings();
-	const gdil2x_runtime *runtime = choose_runtime();
+	const gdil2x_runtime *runtime = s_in_editor ? choose_editor_runtime() : choose_game_runtime();
 	if (runtime == NULL) {
 		return true;
 	}
-	gdil2x_print("GodotIL2X: %s, runtime: %s", version.string, runtime->name);
+	const char *game_runtime = gdil2x_config_get("runtime");
+	char game_runtime_from_environment[64];
+	if (gdil2x_platform_getenv("GODOT_IL2X_RUNTIME", game_runtime_from_environment, sizeof(game_runtime_from_environment))) {
+		game_runtime = game_runtime_from_environment;
+	}
+	if (s_in_editor && game_runtime != NULL && strcmp(game_runtime, runtime->name) != 0) {
+		gdil2x_print("GodotIL2X: %s, runtime: %s in the editor, %s for the game", version.string, runtime->name, game_runtime);
+	} else {
+		gdil2x_print("GodotIL2X: %s, runtime: %s", version.string, runtime->name);
+	}
 
 	if (!runtime->start()) {
 		return true;

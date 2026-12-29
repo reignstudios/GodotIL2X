@@ -11,7 +11,17 @@ must be exactly the lines of tests/expected.txt, and the exit code must be 0.
 With -Editor it runs the editor test instead: Godot's editor, headless, with the
 script tests/editor/editor_test.gd, which checks what the editor does with the C#
 classes (a class without [Tool] runs no code there). Its lines start with PASS,
-FAIL or EDITORTEST and are compared with tests/editor/expected.txt.
+FAIL or EDITORTEST and are compared with tests/editor/expected.txt. The editor runs
+C# on .NET whatever the game runs on; with -Runtime il2x this test puts the editor
+itself on IL2X (the setting editor_runtime), so the same checks cover IL2X.
+
+With -Reload it runs the reload test: the editor, headless, with the script
+tests/editor/reload_test.gd, which writes C# scripts, builds them with the editor's
+own build, changes them, builds again and loads the C# code ten more times, all in
+one session of the editor. Its lines start with PASS, FAIL or RELOADTEST and are
+compared with tests/editor/reload_expected.txt. The editor is on .NET; -Runtime
+names the runtime of the game, and with il2x every build of the test is a publish
+with IL2X (the environment variable IL2X names the compiler).
 
 With -Stress it runs the long run instead (tests/stress/stress.tscn): thousands of
 nodes and resources made and freed over 3000 frames, with forced collections. It
@@ -28,6 +38,9 @@ tests/run.ps1 -Exe export/il2x/GodotIL2X.exe
 tests/run.ps1 -Godot <godot console executable> -Editor
 
 .EXAMPLE
+tests/run.ps1 -Godot <godot console executable> -Reload
+
+.EXAMPLE
 tests/run.ps1 -Exe export/il2x/GodotIL2X.exe -Stress
 #>
 param(
@@ -39,6 +52,8 @@ param(
     [string]$Runtime,
     # Runs the editor test (tests/editor/editor_test.gd in Godot's editor) instead of the self-test. Not with -Exe.
     [switch]$Editor,
+    # Runs the reload test (tests/editor/reload_test.gd in Godot's editor) instead of the self-test. Not with -Exe.
+    [switch]$Reload,
     # Runs the long run (tests/stress/stress.tscn) instead of the self-test.
     [switch]$Stress,
     # Writes the lines of this run to the file of expected lines instead of comparing. Look at the diff before committing.
@@ -51,15 +66,25 @@ $expectedPath = Join-Path $PSScriptRoot 'expected.txt'
 $linePattern = '^(PASS |FAIL |SELFTEST )'
 $title = 'SELFTEST'
 
-if ($Editor) {
+if ($Editor -or $Reload) {
     if ($Exe -or -not $Godot) {
-        throw 'The editor test needs the Godot editor: pass -Godot <path of the Godot console executable> or set the environment variable GODOT, and no -Exe.'
+        throw 'The editor test and the reload test need the Godot editor: pass -Godot <path of the Godot console executable> or set the environment variable GODOT, and no -Exe.'
+    }
+    if ($Editor -and $Reload) {
+        throw '-Editor and -Reload are two different runs.'
     }
     $program = $Godot
-    $arguments = @('--headless', '--editor', '--path', $projectDir, '--script', 'res://tests/editor/editor_test.gd')
-    $expectedPath = Join-Path $PSScriptRoot 'editor/expected.txt'
-    $linePattern = '^(PASS |FAIL |EDITORTEST )'
-    $title = 'EDITORTEST'
+    if ($Reload) {
+        $arguments = @('--headless', '--editor', '--path', $projectDir, '--script', 'res://tests/editor/reload_test.gd')
+        $expectedPath = Join-Path $PSScriptRoot 'editor/reload_expected.txt'
+        $linePattern = '^(PASS |FAIL |RELOADTEST )'
+        $title = 'RELOADTEST'
+    } else {
+        $arguments = @('--headless', '--editor', '--path', $projectDir, '--script', 'res://tests/editor/editor_test.gd')
+        $expectedPath = Join-Path $PSScriptRoot 'editor/expected.txt'
+        $linePattern = '^(PASS |FAIL |EDITORTEST )'
+        $title = 'EDITORTEST'
+    }
 } elseif ($Exe) {
     $program = (Resolve-Path $Exe).Path
     $arguments = @('--headless', '--fixed-fps', '60', '--', '--selftest')
@@ -72,13 +97,18 @@ if ($Editor) {
 }
 
 $previousRuntime = $env:GODOT_IL2X_RUNTIME
+$previousEditorRuntime = $env:GODOT_IL2X_EDITOR_RUNTIME
 if ($Runtime) {
     $env:GODOT_IL2X_RUNTIME = $Runtime
+    if ($Editor) {
+        # The editor test checks the runtime itself, so the editor runs on it.
+        $env:GODOT_IL2X_EDITOR_RUNTIME = $Runtime
+    }
 }
 
 if ($Stress) {
-    if ($Editor) {
-        throw '-Stress and -Editor are two different runs.'
+    if ($Editor -or $Reload) {
+        throw '-Stress is a run of its own: not with -Editor or -Reload.'
     }
     # The user argument --stress makes the main scene start the long run (an exported game
     # takes no scene on its command line); --verbose makes Godot name what is left at the end.
@@ -123,6 +153,7 @@ try {
     $exitCode = $LASTEXITCODE
 } finally {
     $env:GODOT_IL2X_RUNTIME = $previousRuntime
+    $env:GODOT_IL2X_EDITOR_RUNTIME = $previousEditorRuntime
 }
 
 $runtimeLine = $output | Where-Object { $_ -like 'GodotIL2X:*' } | Select-Object -First 1

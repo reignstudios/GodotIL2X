@@ -204,6 +204,68 @@ public partial class CSharpScript : ScriptExtension
     public override unsafe void _PlaceholderErased(void* placeholder)
     {
         _placeholders?.Remove((nint)placeholder);
+        ScriptBridge.ForgetPlaceholder(placeholder);
+    }
+
+    /// <summary>
+    /// The editor loaded the C# code again, and <paramref name="owner"/> has this script with a
+    /// stand-in of before. It gets an instance of the code that is loaded now, and the values
+    /// that still fit: those whose property is still there with the same type. A value that
+    /// was the default value follows the new default value.
+    /// </summary>
+    internal void Reattach(GodotObject owner)
+    {
+        ulong id = owner.GetInstanceId();
+        var names = new System.Collections.Generic.List<StringName>();
+        var values = new System.Collections.Generic.List<Variant>();
+        ClassInfo? info = Class;
+        if (info != null)
+        {
+            string[] properties = ScriptBridge.PropertyNames(info);
+            int[] types = ScriptBridge.PropertyTypes(info);
+            for (int i = 0; i < properties.Length; i++)
+            {
+                var name = new StringName(properties[i]);
+                // What the stand-in kept under this name, or the default value of the class.
+                Variant value = owner.Get(name);
+                if (types[i] == 0 || types[i] == (int)value.VariantType)
+                {
+                    names.Add(name);
+                    values.Add(value);
+                }
+            }
+        }
+        else
+        {
+            // Not built (any more): everything the stand-in has is kept.
+            foreach (Dictionary property in owner.GetPropertyList())
+            {
+                if ((property["usage"].AsInt64() & 4096) != 0)
+                {
+                    StringName name = property["name"].AsStringName()!;
+                    names.Add(name);
+                    values.Add(owner.Get(name));
+                }
+            }
+        }
+        // Godot deletes the stand-in and asks this script for an instance, as when a script is attached.
+        owner.SetScript(default);
+        GodotObject? now = InstanceFromId(id);
+        if (now == null)
+        {
+            return;
+        }
+        now.SetScript(this);
+        // A script that runs took the place of the C# object the node had.
+        now = InstanceFromId(id);
+        if (now == null)
+        {
+            return;
+        }
+        for (int i = 0; i < names.Count; i++)
+        {
+            now.Set(names[i], values[i]);
+        }
     }
 
     /// <summary>A script that is not built keeps every value a scene gives it, so that saving the scene loses nothing.</summary>

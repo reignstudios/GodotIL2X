@@ -46,12 +46,15 @@
 
   <ItemGroup>
     <!-- Not referenced by the game's code; listed so that "dotnet build" of the game
-         also builds the loader into the addon's bin folder. Always Release, so a
-         Debug and a Release build of the game do not rewrite it in turn. -->
+         also builds the loader into the addon's bin folder. Always the same build
+         (Release, and without the properties "il2x publish" builds the game with), so
+         that no build of the game writes the file again: the editor has it open while
+         it runs, and builds the game then. -->
     <ProjectReference Include="$(GodotIL2XManagedDir)GodotIL2X.Loader\GodotIL2X.Loader.csproj"
                       ReferenceOutputAssembly="false"
                       Private="false"
-                      SetConfiguration="Configuration=Release" />
+                      SetConfiguration="Configuration=Release"
+                      GlobalPropertiesToRemove="IL2X;CustomAfterMicrosoftCommonTargets" />
   </ItemGroup>
 
 </Project>

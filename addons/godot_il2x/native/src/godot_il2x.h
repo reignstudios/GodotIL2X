@@ -29,6 +29,14 @@ void gdil2x_config_free(void);
 /* Folder that holds this library, set before a runtime is started. */
 const pchar *gdil2x_library_dir(void);
 
+/* True inside Godot's editor (also when it only imports or exports), false in a game. */
+bool gdil2x_in_editor(void);
+
+/* A runtime that can load the game's C# code again while the editor runs gives a table
+ * here, which the C# code asks for by the name "godot_il2x_reload_services". The table
+ * belongs to the runtime and outlives this library. */
+void gdil2x_set_reload_services(void **p_services);
+
 /* ---- A C# runtime. One per runtime_<name>.c file. ---- */
 
 typedef struct {
