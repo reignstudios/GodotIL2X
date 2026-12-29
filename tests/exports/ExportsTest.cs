@@ -35,6 +35,38 @@ public partial class ExportsTest : TestCase
         Check("scene_float_field", scene.Ratio == 0.25f);
 
         Check("class_of_derived", scene.GetClass() == "ExportSample" && scene.IsClass("ExportBase") && scene.IsClass("Node3D"));
+
+        // What Godot knows about the classes, asked through GDScript.
+        Node observer = GetNode("Observer");
+        Check("registered_properties_of_base", observer.Call("properties_of", "ExportBase").AsString() == "max_turn_rate:3 count:2 label:4 enabled:1 tag:21 target:22", observer.Call("properties_of", "ExportBase").AsString());
+        Check("registered_properties_of_derived", observer.Call("properties_of", "ExportSample").AsString() == "http_port2_d:2 offset:9 mode:2 ratio:3", observer.Call("properties_of", "ExportSample").AsString());
+        Check("parent_classes", observer.Call("parent_of", "ExportSample").AsString() == "ExportBase" && observer.Call("parent_of", "ExportBase").AsString() == "Node3D");
+        Check("abstract_class_cannot_be_instantiated", !observer.Call("can_instantiate", "ExportBase").AsBool() && observer.Call("can_instantiate", "ExportSample").AsBool());
+
+        // A script reads and writes the members.
+        Check("read_by_script", observer.Call("read", scene, "count").AsInt32() == 7 && observer.Call("read", scene, "label").AsString() == "from the scene ünï" && observer.Call("read", scene, "offset").AsVector3() == new Vector3(1f, 2f, 3f) && observer.Call("read", scene, "tag").VariantType == Variant.Type.StringName && observer.Call("read", scene, "ratio").AsDouble() == 0.25);
+        observer.Call("write", scene, "count", 9);
+        observer.Call("write", scene, "label", "written");
+        observer.Call("write", scene, "offset", new Vector3(4f, 5f, 6f));
+        observer.Call("write", scene, "mode", 1);
+        observer.Call("write", scene, "target", new NodePath("X/Y"));
+        Check("written_by_script", scene.Count == 9 && scene.Label == "written" && scene.Offset == new Vector3(4f, 5f, 6f) && scene.Mode == ExportSample.SampleMode.Normal && scene.Target.ToString() == "X/Y");
+        // An integer for a float member is converted by Godot.
+        observer.Call("write", scene, "max_turn_rate", 45);
+        Check("written_with_conversion", scene.MaxTurnRate == 45.0);
+        Check("get_and_set_from_csharp", scene.Get("count").AsInt32() == 9 && SetWorks(scene));
+
+        // Godot makes an instance of the C# class by its name.
+        Variant made = observer.Call("make", "ExportSample");
+        Check("instantiated_by_godot", made.AsGodotObject() is ExportSample sample && sample.Count == 3 && sample.GetClass() == "ExportSample");
+        made.AsGodotObject()!.Free();
+    }
+
+    private static bool SetWorks(ExportSample sample)
+    {
+        sample.Set("enabled", true);
+        sample.Set("http_port2_d", 1L << 40);
+        return sample.Enabled && sample.HTTPPort2D == 1L << 40;
     }
 }
 

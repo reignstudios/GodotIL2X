@@ -118,3 +118,13 @@ internal unsafe struct ValueSlot
 {
     public fixed long Data[16];
 }
+
+/// <summary>
+/// Room for one Variant of Godot: 24 bytes in a single precision build, 40 in a
+/// double precision one. All zero is a valid Variant that holds nothing (nil).
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeVariant
+{
+    public fixed long Data[5];
+}

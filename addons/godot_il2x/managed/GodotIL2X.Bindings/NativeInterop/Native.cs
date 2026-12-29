@@ -18,6 +18,12 @@ internal static unsafe class Native
     public static delegate* unmanaged[Cdecl]<byte*, byte*, byte*, int, byte, void> PrintWarning;
 
     public static delegate* unmanaged[Cdecl]<void*, void> VariantDestroy;
+    /// <summary>void (Variant *r_dest, const Variant *p_src): r_dest is not yet a Variant.</summary>
+    public static delegate* unmanaged[Cdecl]<void*, void*, void> VariantNewCopy;
+    /// <summary>void (const Variant *p_self, String *r_ret): r_ret is not yet a String.</summary>
+    public static delegate* unmanaged[Cdecl]<void*, void*, void> VariantStringify;
+    public static delegate* unmanaged[Cdecl]<void*, void*, byte> VariantHashCompare;
+    public static delegate* unmanaged[Cdecl]<void*, long> VariantHash;
     public static delegate* unmanaged[Cdecl]<void*, int> VariantGetType;
     public static delegate* unmanaged[Cdecl]<int, int, byte> VariantCanConvertStrict;
     /// <summary>Returns void (*)(Variant *r_dest, T *p_value).</summary>
@@ -36,6 +42,13 @@ internal static unsafe class Native
     public static delegate* unmanaged[Cdecl]<void*, byte*, long, void> StringNameNewWithUtf8CharsAndLen;
 
     public static delegate* unmanaged[Cdecl]<void*, void*, void**, void*, void> ObjectMethodBindPtrcall;
+    /// <summary>void (bind, instance, const Variant **p_args, count, Variant *r_ret, GDExtensionCallError *r_error): r_ret is not yet a Variant.</summary>
+    public static delegate* unmanaged[Cdecl]<void*, void*, void**, long, void*, GDExtensionCallError*, void> ObjectMethodBindCall;
+    public static delegate* unmanaged[Cdecl]<void*, void*> GlobalGetSingleton;
+    /// <summary>The object a Ref&lt;T&gt; holds.</summary>
+    public static delegate* unmanaged[Cdecl]<void*, void*> RefGetObject;
+    /// <summary>Makes a Ref&lt;T&gt; hold an object, with a reference of its own.</summary>
+    public static delegate* unmanaged[Cdecl]<void*, void*, void> RefSetObject;
     public static delegate* unmanaged[Cdecl]<void*, void> ObjectDestroy;
     public static delegate* unmanaged[Cdecl]<void*, void*, GDExtensionInstanceBindingCallbacks*, void*> ObjectGetInstanceBinding;
     public static delegate* unmanaged[Cdecl]<void*, void*, void*, GDExtensionInstanceBindingCallbacks*, void> ObjectSetInstanceBinding;
@@ -66,6 +79,10 @@ internal static unsafe class Native
         PrintWarning = (delegate* unmanaged[Cdecl]<byte*, byte*, byte*, int, byte, void>)Proc("print_warning");
 
         VariantDestroy = (delegate* unmanaged[Cdecl]<void*, void>)Proc("variant_destroy");
+        VariantNewCopy = (delegate* unmanaged[Cdecl]<void*, void*, void>)Proc("variant_new_copy");
+        VariantStringify = (delegate* unmanaged[Cdecl]<void*, void*, void>)Proc("variant_stringify");
+        VariantHashCompare = (delegate* unmanaged[Cdecl]<void*, void*, byte>)Proc("variant_hash_compare");
+        VariantHash = (delegate* unmanaged[Cdecl]<void*, long>)Proc("variant_hash");
         VariantGetType = (delegate* unmanaged[Cdecl]<void*, int>)Proc("variant_get_type");
         VariantCanConvertStrict = (delegate* unmanaged[Cdecl]<int, int, byte>)Proc("variant_can_convert_strict");
         GetVariantFromTypeConstructor = (delegate* unmanaged[Cdecl]<int, void*>)Proc("get_variant_from_type_constructor");
@@ -79,6 +96,10 @@ internal static unsafe class Native
         StringNameNewWithUtf8CharsAndLen = (delegate* unmanaged[Cdecl]<void*, byte*, long, void>)Proc("string_name_new_with_utf8_chars_and_len");
 
         ObjectMethodBindPtrcall = (delegate* unmanaged[Cdecl]<void*, void*, void**, void*, void>)Proc("object_method_bind_ptrcall");
+        ObjectMethodBindCall = (delegate* unmanaged[Cdecl]<void*, void*, void**, long, void*, GDExtensionCallError*, void>)Proc("object_method_bind_call");
+        GlobalGetSingleton = (delegate* unmanaged[Cdecl]<void*, void*>)Proc("global_get_singleton");
+        RefGetObject = (delegate* unmanaged[Cdecl]<void*, void*>)Proc("ref_get_object");
+        RefSetObject = (delegate* unmanaged[Cdecl]<void*, void*, void>)Proc("ref_set_object");
         ObjectDestroy = (delegate* unmanaged[Cdecl]<void*, void>)Proc("object_destroy");
         ObjectGetInstanceBinding = (delegate* unmanaged[Cdecl]<void*, void*, GDExtensionInstanceBindingCallbacks*, void*>)Proc("object_get_instance_binding");
         ObjectSetInstanceBinding = (delegate* unmanaged[Cdecl]<void*, void*, void*, GDExtensionInstanceBindingCallbacks*, void>)Proc("object_set_instance_binding");

@@ -98,6 +98,90 @@ internal static unsafe class Marshalling
         }
     }
 
+    // ---- Calls with a variable number of arguments ----
+
+    /// <summary>
+    /// Calls a method of Godot that takes any number of arguments, all as Variants:
+    /// first the fixed ones (up to three), then <paramref name="arguments"/>.
+    /// A call Godot refuses is reported as an error and gives no value.
+    /// </summary>
+    public static Variant CallVararg(void* bind, void* instance, string method, Variant[]? arguments, int fixedCount, Variant fixed0 = default, Variant fixed1 = default, Variant fixed2 = default)
+    {
+        const int OnStack = 16;
+        int count = fixedCount + (arguments == null ? 0 : arguments.Length);
+        NativeVariant* variants;
+        void** pointers;
+        void* heap = null;
+        if (count <= OnStack)
+        {
+            NativeVariant* stackVariants = stackalloc NativeVariant[OnStack];
+            void** stackPointers = stackalloc void*[OnStack];
+            variants = stackVariants;
+            pointers = stackPointers;
+        }
+        else
+        {
+            heap = System.Runtime.InteropServices.NativeMemory.Alloc((nuint)count, (nuint)(sizeof(NativeVariant) + sizeof(void*)));
+            variants = (NativeVariant*)heap;
+            pointers = (void**)(variants + count);
+        }
+
+        if (fixedCount > 0)
+        {
+            fixed0.ToNative(&variants[0]);
+        }
+        if (fixedCount > 1)
+        {
+            fixed1.ToNative(&variants[1]);
+        }
+        if (fixedCount > 2)
+        {
+            fixed2.ToNative(&variants[2]);
+        }
+        for (int i = fixedCount; i < count; i++)
+        {
+            arguments![i - fixedCount].ToNative(&variants[i]);
+        }
+        for (int i = 0; i < count; i++)
+        {
+            pointers[i] = &variants[i];
+        }
+
+        NativeVariant result = default;
+        GDExtensionCallError error = default;
+        Native.ObjectMethodBindCall(bind, instance, pointers, count, &result, &error);
+
+        for (int i = 0; i < count; i++)
+        {
+            Native.VariantDestroy(&variants[i]);
+        }
+        if (heap != null)
+        {
+            System.Runtime.InteropServices.NativeMemory.Free(heap);
+        }
+        if (error.Error != 0)
+        {
+            ErrorReporting.PrintError("The call of " + method + " failed: " + DescribeCallError(error));
+            return default;
+        }
+        return Variant.TakeNative(&result);
+    }
+
+    private static string DescribeCallError(GDExtensionCallError error)
+    {
+        // GDExtensionCallErrorType
+        switch (error.Error)
+        {
+            case 1: return "the method does not exist";
+            case 2: return "argument " + (error.Argument + 1).ToString() + " cannot be converted to the type the method expects (Variant.Type " + error.Expected.ToString() + ")";
+            case 3: return "too many arguments, the method takes " + error.Expected.ToString();
+            case 4: return "too few arguments, the method takes " + error.Expected.ToString();
+            case 5: return "the object is null";
+            case 6: return "the method is not const and the object is";
+            default: return "error " + error.Error.ToString();
+        }
+    }
+
     // ---- String ----
 
     public static nint NewString(string? text)

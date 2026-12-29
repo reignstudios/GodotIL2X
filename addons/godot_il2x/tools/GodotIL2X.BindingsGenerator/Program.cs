@@ -87,6 +87,7 @@ internal enum Kind
     Struct,
     Enum,
     Object,
+    Variant,
 }
 
 /// <summary>A type of the API as the bindings pass it.</summary>
@@ -119,6 +120,7 @@ internal sealed class EmittedMethod
     public TypeInfo? Returns;
     public List<Parameter> Parameters = new List<Parameter>();
     public bool IsStatic;
+    public bool IsVararg;
 }
 
 internal sealed class Generator
@@ -311,6 +313,8 @@ internal sealed class Generator
                 return new TypeInfo { Kind = Kind.StringName, CSharp = "StringName" };
             case "NodePath":
                 return new TypeInfo { Kind = Kind.NodePath, CSharp = "NodePath" };
+            case "Variant":
+                return new TypeInfo { Kind = Kind.Variant, CSharp = "Variant" };
             case "RID":
                 // Written by hand in the bindings: one 64 bit number.
                 return new TypeInfo { Kind = Kind.Struct, CSharp = "Rid" };
@@ -470,6 +474,25 @@ internal sealed class Generator
                 return false;
             case Kind.Struct:
                 return TryStructDefault(parameter, value);
+            case Kind.Variant:
+                if (value == "null")
+                {
+                    parameter.Default = "default";
+                    return true;
+                }
+                if (long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out long variantInteger))
+                {
+                    parameter.Default = "null";
+                    parameter.NullableFallback = "(Variant)" + variantInteger.ToString(CultureInfo.InvariantCulture) + "L";
+                    return true;
+                }
+                if (value == "true" || value == "false")
+                {
+                    parameter.Default = "null";
+                    parameter.NullableFallback = "(Variant)" + value;
+                    return true;
+                }
+                return false;
             default:
                 return false;
         }
@@ -659,9 +682,10 @@ internal sealed class Generator
         bool isVirtual = method.GetProperty("is_virtual").GetBoolean();
         bool isStatic = method.GetProperty("is_static").GetBoolean();
 
-        if (method.GetProperty("is_vararg").GetBoolean())
+        bool isVararg = method.GetProperty("is_vararg").GetBoolean();
+        if (isVararg && isVirtual)
         {
-            _skipped.Add(label + ": methods with a variable number of arguments are not supported yet");
+            _skipped.Add(label + ": a virtual method with a variable number of arguments is not supported");
             return;
         }
         if (s_reservedNames.Contains(csharpName) || csharpName == csharpClass)
@@ -698,9 +722,15 @@ internal sealed class Generator
             }
         }
 
+        if (isVararg && parameters.Count > 3)
+        {
+            _skipped.Add(label + ": more than three arguments before the variable ones");
+            return;
+        }
+
         // C# wants optional parameters last: one default that cannot be written makes
         // that parameter, and all before it, required.
-        if (!isVirtual)
+        if (!isVirtual && !isVararg)
         {
             int firstOptional = parameters.Count;
             for (int i = parameters.Count - 1; i >= 0; i--)
@@ -738,6 +768,14 @@ internal sealed class Generator
             }
         }
         string returnType = returns == null ? "void" : returns.CSharp;
+        if (isVararg)
+        {
+            if (signature.Length > 0)
+            {
+                signature.Append(", ");
+            }
+            signature.Append("params Variant[] args");
+        }
 
         text.AppendLine();
         if (isVirtual)
@@ -768,6 +806,60 @@ internal sealed class Generator
         text.AppendLine("            }");
         text.AppendLine("            void* __self = " + (isStatic ? "null" : "NativePtr") + ";");
 
+        if (isVararg)
+        {
+            // Every argument travels as a Variant, the fixed ones first.
+            var call = new StringBuilder("Marshalling.CallVararg(" + bind + ", __self, \"" + label + "\", args, " + parameters.Count);
+            foreach (Parameter parameter in parameters)
+            {
+                call.Append(", ").Append(parameter.Type.Kind == Kind.Enum ? "(Variant)(long)" + parameter.Name : "(Variant)" + parameter.Name);
+            }
+            call.Append(")");
+            text.AppendLine("            Variant __result = " + call + ";");
+            if (!isStatic)
+            {
+                text.AppendLine("            GC.KeepAlive(this);");
+            }
+            if (returns != null)
+            {
+                switch (returns.Kind)
+                {
+                    case Kind.Variant:
+                        text.AppendLine("            return __result;");
+                        break;
+                    case Kind.Bool:
+                        text.AppendLine("            return __result.AsBool();");
+                        break;
+                    case Kind.Int:
+                    case Kind.Enum:
+                        text.AppendLine("            return (" + returns.CSharp + ")__result.AsInt64();");
+                        break;
+                    case Kind.Float:
+                        text.AppendLine("            return (" + returns.CSharp + ")__result.AsDouble();");
+                        break;
+                    case Kind.String:
+                        text.AppendLine("            return __result.AsString();");
+                        break;
+                    case Kind.StringName:
+                        text.AppendLine("            return __result.AsStringName();");
+                        break;
+                    case Kind.NodePath:
+                        text.AppendLine("            return __result.AsNodePath();");
+                        break;
+                    case Kind.Object:
+                        text.AppendLine("            return (" + returns.CSharp + ")__result.AsGodotObject();");
+                        break;
+                    default:
+                        text.AppendLine("            return __result.As<" + returns.CSharp + ">();");
+                        break;
+                }
+            }
+            text.AppendLine("        }");
+            _methods[label] = new EmittedMethod { CSharpName = csharpName, Returns = returns, Parameters = parameters, IsStatic = isStatic, IsVararg = true };
+            MethodCount++;
+            return;
+        }
+
         // Each argument becomes a local in the form Godot reads, and Godot gets its address.
         // Strings are made last, so that nothing can throw between making and destroying them.
         var after = new List<string>();
@@ -777,7 +869,7 @@ internal sealed class Generator
             {
                 Parameter parameter = parameters[i];
                 string local = "__arg" + i;
-                if ((parameter.Type.Kind == Kind.String) != (pass == 1))
+                if ((parameter.Type.Kind == Kind.String || parameter.Type.Kind == Kind.Variant) != (pass == 1))
                 {
                     continue;
                 }
@@ -808,6 +900,11 @@ internal sealed class Generator
                     case Kind.Object:
                         text.AppendLine("            void* " + local + " = GetPtr(" + parameter.Name + ");");
                         after.Add("GC.KeepAlive(" + parameter.Name + ");");
+                        break;
+                    case Kind.Variant:
+                        text.AppendLine("            NativeVariant " + local + ";");
+                        text.AppendLine("            " + (parameter.NullableFallback != null ? "(" + parameter.Name + " ?? " + parameter.NullableFallback + ")" : parameter.Name) + ".ToNative(&" + local + ");");
+                        after.Add("Native.VariantDestroy(&" + local + ");");
                         break;
                 }
             }
@@ -850,6 +947,9 @@ internal sealed class Generator
                     break;
                 case Kind.Object:
                     text.AppendLine("            void* __result = null;");
+                    break;
+                case Kind.Variant:
+                    text.AppendLine("            NativeVariant __result = default;");
                     break;
             }
             text.AppendLine("            Native.ObjectMethodBindPtrcall(" + bind + ", __self, " + argumentsPointer + ", &__result);");
@@ -894,6 +994,9 @@ internal sealed class Generator
                 case Kind.Object:
                     text.AppendLine("            return (" + returns.CSharp + ")FromNative(__result);");
                     break;
+                case Kind.Variant:
+                    text.AppendLine("            return Variant.TakeNative(&__result);");
+                    break;
             }
         }
         text.AppendLine("        }");
@@ -927,7 +1030,7 @@ internal sealed class Generator
         string? getterName = property.TryGetProperty("getter", out JsonElement getterElement) ? getterElement.GetString() : null;
         string? setterName = property.TryGetProperty("setter", out JsonElement setterElement) ? setterElement.GetString() : null;
         EmittedMethod? getter = string.IsNullOrEmpty(getterName) ? null : FindMethod(className, getterName!);
-        if (getter == null || getter.Returns == null || getter.Parameters.Count != 0 || getter.IsStatic)
+        if (getter == null || getter.Returns == null || getter.Parameters.Count != 0 || getter.IsStatic || getter.IsVararg)
         {
             _skipped.Add(label + ": its getter is not generated");
             return;
@@ -938,7 +1041,7 @@ internal sealed class Generator
             return;
         }
         EmittedMethod? setter = string.IsNullOrEmpty(setterName) ? null : FindMethod(className, setterName!);
-        if (setter != null && (setter.Parameters.Count != 1 || setter.Parameters[0].Type.CSharp != getter.Returns.CSharp || setter.IsStatic))
+        if (setter != null && (setter.Parameters.Count != 1 || setter.Parameters[0].Type.CSharp != getter.Returns.CSharp || setter.IsStatic || setter.IsVararg))
         {
             setter = null;
         }
@@ -1030,12 +1133,25 @@ internal sealed class Generator
         bool first = true;
         foreach (JsonElement e in _api.GetProperty("global_enums").EnumerateArray())
         {
+            string name = e.GetProperty("name").GetString()!;
             if (!first)
             {
                 text.AppendLine();
             }
             first = false;
-            WriteEnum(text, "    ", Naming.GlobalEnum(e.GetProperty("name").GetString()!), e);
+            int dot = name.IndexOf('.');
+            if (dot > 0)
+            {
+                // "Variant.Type" belongs to the struct Variant, as in Godot's own C# API.
+                text.AppendLine("    public partial struct " + name.Substring(0, dot));
+                text.AppendLine("    {");
+                WriteEnum(text, "        ", name.Substring(dot + 1), e);
+                text.AppendLine("    }");
+            }
+            else
+            {
+                WriteEnum(text, "    ", name, e);
+            }
         }
         text.AppendLine("}");
         return text.ToString();
@@ -1062,10 +1178,6 @@ internal sealed class Generator
         // In the order of the API, which lists a type before the types that contain it.
         foreach (KeyValuePair<string, JsonElement> entry in _structs)
         {
-            if (!_usedStructs.Contains(entry.Key))
-            {
-                continue;
-            }
             if (!first)
             {
                 text.AppendLine();

@@ -1,0 +1,8 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://tests/variant/variant_helper.gd" id="1"]
+
+[node name="VariantTest" type="VariantTest"]
+
+[node name="Helper" type="Node" parent="."]
+script = ExtResource("1")

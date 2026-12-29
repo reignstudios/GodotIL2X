@@ -14,11 +14,12 @@ internal static unsafe class ReleaseQueue
     private const byte KindObjectBinding = 1;
     private const byte KindStringName = 2;
     private const byte KindNodePath = 3;
+    private const byte KindVariant = 4;
 
     private struct Entry
     {
         public byte Kind;
-        /// <summary>The instance id of an object, or the value of a StringName or NodePath.</summary>
+        /// <summary>The instance id of an object, the value of a StringName or NodePath, or the address of a Variant.</summary>
         public ulong Value;
     }
 
@@ -54,6 +55,8 @@ internal static unsafe class ReleaseQueue
     public static void AddStringName(nint value) => Add(KindStringName, (ulong)value);
 
     public static void AddNodePath(nint value) => Add(KindNodePath, (ulong)value);
+
+    public static void AddVariant(nint value) => Add(KindVariant, (ulong)value);
 
     private static void Add(byte kind, ulong value)
     {
@@ -101,6 +104,9 @@ internal static unsafe class ReleaseQueue
                     break;
                 case KindNodePath:
                     Marshalling.DestroyNodePath((nint)entry.Value);
+                    break;
+                case KindVariant:
+                    NativeVariantOwner.Release((nint)entry.Value);
                     break;
             }
         }

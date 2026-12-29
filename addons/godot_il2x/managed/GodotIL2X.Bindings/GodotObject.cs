@@ -137,6 +137,9 @@ public unsafe partial class GodotObject : IDisposable
     /// <summary>The address to pass for an object argument: null stays null.</summary>
     internal static void* GetPtr(GodotObject? instance) => instance == null ? null : instance.NativePtr;
 
+    /// <summary>The address, or null for no object and for an object that was freed.</summary>
+    internal static void* GetPtrOrNull(GodotObject? instance) => instance == null ? null : instance._ptr;
+
     /// <summary>False for null and for an object whose Godot object was freed.</summary>
     public static bool IsInstanceValid(GodotObject? instance) => instance != null && instance._ptr != null;
 

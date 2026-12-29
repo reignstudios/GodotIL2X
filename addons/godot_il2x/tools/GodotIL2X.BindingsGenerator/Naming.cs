@@ -77,10 +77,10 @@ internal static class Naming
         return godotName;
     }
 
-    /// <summary>"Variant.Type" to "VariantType".</summary>
+    /// <summary>The C# name of a global enum. "Variant.Type" stays: that enum is nested in the struct Variant.</summary>
     public static string GlobalEnum(string godotName)
     {
-        return godotName.Replace(".", "");
+        return godotName;
     }
 
     /// <summary>
