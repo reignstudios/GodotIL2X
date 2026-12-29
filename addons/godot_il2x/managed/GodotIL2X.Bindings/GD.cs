@@ -40,8 +40,12 @@ public static unsafe partial class GD
     /// <summary>Reports an error: it shows in the output and in the editor's debugger.</summary>
     public static void PushError(string text) => ErrorReporting.PrintError(text);
 
+    public static void PushError(params object?[] what) => PushError(Join(what));
+
     /// <summary>Reports a warning: it shows in the output and in the editor's debugger.</summary>
     public static void PushWarning(string text) => ErrorReporting.PrintWarning(text);
+
+    public static void PushWarning(params object?[] what) => PushWarning(Join(what));
 
     private static string Join(object?[] what)
     {

@@ -20,6 +20,7 @@ const TESTS: Array[String] = [
 	"res://tests/exports/exports_test.tscn",
 	"res://tests/variant/variant_test.tscn",
 	"res://tests/resources/resources_test.tscn",
+	"res://tests/singletons/singletons_test.tscn",
 ]
 
 ## A scene that has not finished after this many frames has failed.
