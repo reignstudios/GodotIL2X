@@ -1,17 +1,148 @@
 [gd_scene format=3 uid="uid://dn55wqmnqf6xi"]
 
 [ext_resource type="Script" uid="uid://bfa1sew5u4n4v" path="res://self_test.gd" id="1_0xm2m"]
+[ext_resource type="PackedScene" path="res://car/car.tscn" id="2_car"]
 
-[sub_resource type="BoxMesh" id="BoxMesh_1bvp3"]
+[sub_resource type="ProceduralSkyMaterial" id="sky_material"]
+
+[sub_resource type="Sky" id="sky"]
+sky_material = SubResource("sky_material")
+
+[sub_resource type="Environment" id="environment"]
+background_mode = 2
+sky = SubResource("sky")
+
+[sub_resource type="StandardMaterial3D" id="grass"]
+albedo_color = Color(0.3, 0.55, 0.28, 1)
+roughness = 0.95
+
+[sub_resource type="StandardMaterial3D" id="stone"]
+albedo_color = Color(0.62, 0.62, 0.66, 1)
+
+[sub_resource type="StandardMaterial3D" id="wood"]
+albedo_color = Color(0.8, 0.6, 0.3, 1)
+
+[sub_resource type="StandardMaterial3D" id="blue"]
+albedo_color = Color(0.2, 0.4, 0.85, 1)
+
+[sub_resource type="BoxShape3D" id="ground_shape"]
+size = Vector3(400, 1, 400)
+
+[sub_resource type="BoxMesh" id="ground_mesh"]
+material = SubResource("grass")
+size = Vector3(400, 1, 400)
+
+[sub_resource type="BoxShape3D" id="block_shape"]
+size = Vector3(4, 3, 4)
+
+[sub_resource type="BoxMesh" id="block_mesh"]
+material = SubResource("stone")
+size = Vector3(4, 3, 4)
+
+[sub_resource type="BoxShape3D" id="wall_shape"]
+size = Vector3(24, 2, 1)
+
+[sub_resource type="BoxMesh" id="wall_mesh"]
+material = SubResource("blue")
+size = Vector3(24, 2, 1)
+
+[sub_resource type="BoxShape3D" id="ramp_shape"]
+size = Vector3(6, 0.5, 12)
+
+[sub_resource type="BoxMesh" id="ramp_mesh"]
+material = SubResource("wood")
+size = Vector3(6, 0.5, 12)
 
 [node name="Main" type="Node3D" unique_id=1638483588]
 script = ExtResource("1_0xm2m")
 
-[node name="Camera3D" type="Camera3D" parent="." unique_id=1469505130]
-transform = Transform3D(1, 0, 0, 0, 0.9363292, 0.35112345, 0, -0.35112345, 0.9363292, 0, 1.5, 4)
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("environment")
 
-[node name="DirectionalLight3D" type="DirectionalLight3D" parent="." unique_id=530137026]
-transform = Transform3D(0.83205026, -0.41202095, 0.3713907, 0, 0.6695341, 0.74278134, -0.5547002, -0.6180314, 0.557086, 2, 4, 3)
+[node name="Sun" type="DirectionalLight3D" parent="."]
+transform = Transform3D(0.83205026, -0.41202095, 0.3713907, 0, 0.6695341, 0.74278134, -0.5547002, -0.6180314, 0.557086, 0, 20, 0)
+shadow_enabled = true
 
-[node name="Box" type="RotatingBox" parent="." unique_id=1067771185]
-mesh = SubResource("BoxMesh_1bvp3")
+[node name="Ground" type="StaticBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.5, 0)
+
+[node name="Shape" type="CollisionShape3D" parent="Ground"]
+shape = SubResource("ground_shape")
+
+[node name="Mesh" type="MeshInstance3D" parent="Ground"]
+mesh = SubResource("ground_mesh")
+
+[node name="Block1" type="StaticBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 12, 1.5, -18)
+
+[node name="Shape" type="CollisionShape3D" parent="Block1"]
+shape = SubResource("block_shape")
+
+[node name="Mesh" type="MeshInstance3D" parent="Block1"]
+mesh = SubResource("block_mesh")
+
+[node name="Block2" type="StaticBody3D" parent="."]
+transform = Transform3D(0.70710677, 0, 0.70710677, 0, 1, 0, -0.70710677, 0, 0.70710677, -14, 1.5, -26)
+
+[node name="Shape" type="CollisionShape3D" parent="Block2"]
+shape = SubResource("block_shape")
+
+[node name="Mesh" type="MeshInstance3D" parent="Block2"]
+mesh = SubResource("block_mesh")
+
+[node name="Block3" type="StaticBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -22, 1.5, 14)
+
+[node name="Shape" type="CollisionShape3D" parent="Block3"]
+shape = SubResource("block_shape")
+
+[node name="Mesh" type="MeshInstance3D" parent="Block3"]
+mesh = SubResource("block_mesh")
+
+[node name="Block4" type="StaticBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 26, 1.5, 22)
+
+[node name="Shape" type="CollisionShape3D" parent="Block4"]
+shape = SubResource("block_shape")
+
+[node name="Mesh" type="MeshInstance3D" parent="Block4"]
+mesh = SubResource("block_mesh")
+
+[node name="Wall" type="StaticBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, -70)
+
+[node name="Shape" type="CollisionShape3D" parent="Wall"]
+shape = SubResource("wall_shape")
+
+[node name="Mesh" type="MeshInstance3D" parent="Wall"]
+mesh = SubResource("wall_mesh")
+
+[node name="Ramp" type="StaticBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.9781476, -0.2079117, 0, 0.2079117, 0.9781476, 0, 1.003, -36)
+
+[node name="Shape" type="CollisionShape3D" parent="Ramp"]
+shape = SubResource("ramp_shape")
+
+[node name="Mesh" type="MeshInstance3D" parent="Ramp"]
+mesh = SubResource("ramp_mesh")
+
+[node name="Car" parent="." instance=ExtResource("2_car")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.05, 0)
+
+[node name="FollowCamera" type="FollowCamera" parent="."]
+transform = Transform3D(1, 0, 0, 0, 0.9363292, 0.35112345, 0, -0.35112345, 0.9363292, 0, 4.5, 9)
+target = NodePath("../Car")
+fov = 70.0
+
+[node name="Screen" type="CanvasLayer" parent="."]
+
+[node name="Hud" type="Hud" parent="Screen"]
+offset_left = 16.0
+offset_top = 12.0
+offset_right = 600.0
+offset_bottom = 220.0
+theme_override_colors/font_outline_color = Color(0, 0, 0, 1)
+theme_override_constants/outline_size = 6
+theme_override_font_sizes/font_size = 22
+text = "C# runtime: ..."
+car = NodePath("../../Car")

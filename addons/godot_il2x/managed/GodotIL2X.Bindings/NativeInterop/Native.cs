@@ -121,6 +121,33 @@ internal static unsafe class Native
         RegisterMainLoopCallbacks = (delegate* unmanaged[Cdecl]<void*, GDExtensionMainLoopCallbacks*, void>)Proc("register_main_loop_callbacks");
     }
 
+    /// <summary>
+    /// The name of the runtime as the native library chose it ("dotnet", "il2x"), or
+    /// null when the native library is older than this function.
+    /// </summary>
+    internal static string? RuntimeName()
+    {
+        byte* name = stackalloc byte[24];
+        const string text = "godot_il2x_runtime_name";
+        for (int i = 0; i < text.Length; i++)
+        {
+            name[i] = (byte)text[i];
+        }
+        name[text.Length] = 0;
+        var function = (delegate* unmanaged[Cdecl]<byte*>)s_getProcAddress(name);
+        if (function == null)
+        {
+            return null;
+        }
+        byte* ascii = function();
+        int length = 0;
+        while (ascii[length] != 0)
+        {
+            length++;
+        }
+        return new string((sbyte*)ascii, 0, length);
+    }
+
     private static void* Proc(string name)
     {
         // Interface names are plain ASCII.

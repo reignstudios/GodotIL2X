@@ -172,6 +172,27 @@ static void deinitialize_and_stop(void *p_userdata, GDExtensionInitializationLev
 	}
 }
 
+/* ---- What the bootloader tells the C# side. ----
+ *
+ * The C# side gets Godot's interface through one function that finds interface
+ * functions by name. The bootloader answers one name of its own in front of it,
+ * so the entry method keeps the signature of a GDExtension initialization function. */
+
+static GDExtensionInterfaceGetProcAddress s_godot_get_proc_address = NULL;
+static const char *s_runtime_name = "";
+
+/* The name of the runtime that runs the C# code: "dotnet", "il2x", ... */
+static const char *runtime_name(void) {
+	return s_runtime_name;
+}
+
+static GDExtensionInterfaceFunctionPtr get_proc_address(const char *p_function_name) {
+	if (strcmp(p_function_name, "godot_il2x_runtime_name") == 0) {
+		return (GDExtensionInterfaceFunctionPtr)runtime_name;
+	}
+	return s_godot_get_proc_address(p_function_name);
+}
+
 /* ---- The entry point named in godot_il2x.gdextension. ---- */
 
 GDIL2X_EXPORT GDExtensionBool godot_il2x_entry(GDExtensionInterfaceGetProcAddress p_get_proc_address, GDExtensionClassLibraryPtr p_library, GDExtensionInitialization *r_initialization) {
@@ -206,7 +227,9 @@ GDIL2X_EXPORT GDExtensionBool godot_il2x_entry(GDExtensionInterfaceGetProcAddres
 		runtime->stop();
 		return true;
 	}
-	if (!entry(p_get_proc_address, p_library, r_initialization)) {
+	s_godot_get_proc_address = p_get_proc_address;
+	s_runtime_name = runtime->name;
+	if (!entry(get_proc_address, p_library, r_initialization)) {
 		gdil2x_error("GodotIL2X: the C# method godot_il2x_init reported a failure.");
 		set_empty_initialization(r_initialization);
 		runtime->stop();

@@ -2391,4 +2391,14 @@ PASS math.Projection.op_Equality_False
 PASS math.Projection.op_Inequality_True
 PASS math.Projection.op_Inequality_False
 PASS math.Projection.Equals
-SELFTEST passed=2392 failed=0
+PASS car.actions_exist
+PASS car.physics_rate
+PASS car.rests_on_the_ground
+PASS car.drives_forward
+PASS car.reaches_top_speed
+PASS car.turns_left
+PASS car.brakes_to_a_stop
+PASS car.stays_where_it_stopped
+PASS car.reverses
+PASS car.rolls_out
+SELFTEST passed=2402 failed=0
