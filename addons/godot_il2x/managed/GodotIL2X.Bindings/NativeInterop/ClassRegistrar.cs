@@ -258,6 +258,41 @@ public static unsafe class ClassRegistrar
         Marshalling.DestroyStringName(valueName);
     }
 
+    /// <summary>
+    /// Gives a C# class a signal that scripts and the editor see. Each argument has a name,
+    /// the number of its Variant type (0 for any value) and, for an object, the name of its class.
+    /// </summary>
+    public static void AddSignal(ClassInfo classInfo, string name, string[] argumentNames, int[] argumentTypes, string?[] argumentClasses)
+    {
+        const uint PropertyUsageNilIsVariant = 131072;
+        int count = argumentNames.Length;
+        nint className = classInfo.NativeName;
+        nint signalName = Marshalling.NewStringName(name);
+        nint noHint = 0;
+
+        // The names of the arguments and of their classes, side by side, and what describes each argument.
+        nint* names = stackalloc nint[count * 2 + 1];
+        GDExtensionPropertyInfo* arguments = stackalloc GDExtensionPropertyInfo[count + 1];
+        for (int i = 0; i < count; i++)
+        {
+            names[i * 2] = Marshalling.NewStringName(argumentNames[i]);
+            names[i * 2 + 1] = Marshalling.NewStringName(argumentClasses[i] ?? "");
+            arguments[i].Type = argumentTypes[i];
+            arguments[i].Name = &names[i * 2];
+            arguments[i].ClassName = &names[i * 2 + 1];
+            arguments[i].Hint = 0;
+            arguments[i].HintString = &noHint;
+            arguments[i].Usage = argumentTypes[i] == 0 ? PropertyUsageDefault | PropertyUsageNilIsVariant : PropertyUsageDefault;
+        }
+        Native.ClassdbRegisterExtensionClassSignal(Native.Library, &className, &signalName, arguments, count);
+
+        for (int i = 0; i < count * 2; i++)
+        {
+            Marshalling.DestroyStringName(names[i]);
+        }
+        Marshalling.DestroyStringName(signalName);
+    }
+
     /// <summary>Takes the C# node classes out of Godot again, derived classes first.</summary>
     internal static void Shutdown()
     {

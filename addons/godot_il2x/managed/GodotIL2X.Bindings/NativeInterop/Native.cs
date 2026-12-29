@@ -80,6 +80,7 @@ internal static unsafe class Native
     public static delegate* unmanaged[Cdecl]<void*, void*, void*, GDExtensionClassCreationInfo6*, void> ClassdbRegisterExtensionClass6;
     public static delegate* unmanaged[Cdecl]<void*, void*, GDExtensionClassMethodInfo*, void> ClassdbRegisterExtensionClassMethod;
     public static delegate* unmanaged[Cdecl]<void*, void*, GDExtensionPropertyInfo*, void*, void*, void> ClassdbRegisterExtensionClassProperty;
+    public static delegate* unmanaged[Cdecl]<void*, void*, void*, GDExtensionPropertyInfo*, long, void> ClassdbRegisterExtensionClassSignal;
     public static delegate* unmanaged[Cdecl]<void*, void*, void> ClassdbUnregisterExtensionClass;
 
     public static delegate* unmanaged[Cdecl]<void*, GDExtensionMainLoopCallbacks*, void> RegisterMainLoopCallbacks;
@@ -140,6 +141,7 @@ internal static unsafe class Native
         ClassdbRegisterExtensionClass6 = (delegate* unmanaged[Cdecl]<void*, void*, void*, GDExtensionClassCreationInfo6*, void>)Proc("classdb_register_extension_class6");
         ClassdbRegisterExtensionClassMethod = (delegate* unmanaged[Cdecl]<void*, void*, GDExtensionClassMethodInfo*, void>)Proc("classdb_register_extension_class_method");
         ClassdbRegisterExtensionClassProperty = (delegate* unmanaged[Cdecl]<void*, void*, GDExtensionPropertyInfo*, void*, void*, void>)Proc("classdb_register_extension_class_property");
+        ClassdbRegisterExtensionClassSignal = (delegate* unmanaged[Cdecl]<void*, void*, void*, GDExtensionPropertyInfo*, long, void>)Proc("classdb_register_extension_class_signal");
         ClassdbUnregisterExtensionClass = (delegate* unmanaged[Cdecl]<void*, void*, void>)Proc("classdb_unregister_extension_class");
 
         RegisterMainLoopCallbacks = (delegate* unmanaged[Cdecl]<void*, GDExtensionMainLoopCallbacks*, void>)Proc("register_main_loop_callbacks");

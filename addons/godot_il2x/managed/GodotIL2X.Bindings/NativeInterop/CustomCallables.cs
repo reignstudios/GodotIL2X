@@ -16,16 +16,22 @@ internal struct NativeCallable
 /// <summary>A C# delegate that Godot holds as a callable.</summary>
 internal sealed class CustomCallable
 {
-    public CustomCallable(Delegate target, CallableTrampoline trampoline, int argumentCount)
+    public CustomCallable(Delegate target, CallableTrampoline trampoline, int argumentCount, GodotObject? owner)
     {
         Target = target;
         Trampoline = trampoline;
         ArgumentCount = argumentCount;
+        Owner = owner;
     }
 
     public readonly Delegate Target;
     public readonly CallableTrampoline Trampoline;
     public readonly int ArgumentCount;
+    /// <summary>The Godot object the callable belongs to when that is not the delegate's own target.</summary>
+    public readonly GodotObject? Owner;
+
+    /// <summary>The Godot object the callable belongs to, or null.</summary>
+    public GodotObject? Belongs => Owner ?? Target.Target as GodotObject;
 }
 
 /// <summary>
@@ -63,9 +69,9 @@ internal static unsafe class CustomCallables
     }
 
     /// <summary>Writes a custom callable for the delegate to memory that holds none yet.</summary>
-    public static void Create(NativeCallable* destination, Delegate target, CallableTrampoline trampoline, int argumentCount)
+    public static void Create(NativeCallable* destination, Delegate target, CallableTrampoline trampoline, int argumentCount, GodotObject? owner)
     {
-        var entry = new CustomCallable(target, trampoline, argumentCount);
+        var entry = new CustomCallable(target, trampoline, argumentCount, owner);
         int index;
         lock (s_lock)
         {
@@ -87,7 +93,8 @@ internal static unsafe class CustomCallables
         info.CallableUserdata = (void*)(nint)(index + 1);
         info.Token = Native.Library;
         // A delegate on a Godot object belongs to that object: Godot drops the callable with it.
-        info.ObjectId = target.Target is GodotObject owner && GodotObject.IsInstanceValid(owner) ? owner.GetInstanceId() : 0;
+        GodotObject? belongs = entry.Belongs;
+        info.ObjectId = GodotObject.IsInstanceValid(belongs) ? belongs!.GetInstanceId() : 0;
         info.CallFunc = &Call;
         info.IsValidFunc = &IsValid;
         info.FreeFunc = &Free;
@@ -161,7 +168,8 @@ internal static unsafe class CustomCallables
             {
                 return 0;
             }
-            return (byte)(entry.Target.Target is GodotObject owner && !GodotObject.IsInstanceValid(owner) ? 0 : 1);
+            GodotObject? belongs = entry.Belongs;
+            return (byte)(belongs != null && !GodotObject.IsInstanceValid(belongs) ? 0 : 1);
         }
         catch (Exception exception)
         {

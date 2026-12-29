@@ -100,6 +100,18 @@ public static unsafe class GodotMarshal
         *(NativeCallable*)destination = callable;
     }
 
+    /// <summary>The Signal at <paramref name="source"/>.</summary>
+    public static Signal ReadSignal(void* source) => Signal.FromNative((NativeCallable*)source);
+
+    /// <summary>Replaces the Signal at <paramref name="destination"/>.</summary>
+    public static void WriteSignal(void* destination, Signal value)
+    {
+        NativeCallable signal;
+        value.ToNative(&signal);
+        Marshalling.Destroy(Marshalling.TypeSignal, destination);
+        *(NativeCallable*)destination = signal;
+    }
+
     private static void WriteHandle(int type, void* destination, nint value)
     {
         // The place may hold nothing yet (all zero), which Godot's destructor of a Dictionary does not accept.

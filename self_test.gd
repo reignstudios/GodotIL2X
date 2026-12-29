@@ -24,6 +24,7 @@ const TESTS: Array[String] = [
 	"res://tests/collections/collections_test.tscn",
 	"res://tests/packed/packed_test.tscn",
 	"res://tests/callables/callables_test.tscn",
+	"res://tests/signals/signals_test.tscn",
 	"res://tests/math/math_test.tscn",
 	"res://tests/api/api_test.tscn",
 	"res://tests/car/car_test.tscn",

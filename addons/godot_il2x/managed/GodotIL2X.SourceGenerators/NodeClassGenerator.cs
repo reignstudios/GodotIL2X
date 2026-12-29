@@ -13,7 +13,8 @@ namespace GodotIL2X.SourceGenerators;
 /// <summary>
 /// Writes, for every class of the game that derives from a Godot class, the code
 /// that registers it with Godot as a node type: its base class, the virtual
-/// methods it overrides and its [Export] members. Also writes the game's entry
+/// methods it overrides, its [Export] members and its [Signal] delegates (with the
+/// event, the typed emit method and the name of each signal). Also writes the game's entry
 /// method <c>godot_il2x_init</c> and <c>Main</c>.
 ///
 /// Everything is decided here, at compile time. At run time the generated code
@@ -55,6 +56,13 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         "GIL2X006", "Virtual method uses an unsupported type",
         "The override '{0}' is not called by Godot: the type '{1}' is not supported yet",
         "GodotIL2X", DiagnosticSeverity.Warning, true);
+
+    private static readonly DiagnosticDescriptor s_signalShape = new DiagnosticDescriptor(
+        "GIL2X007", "Signal delegate cannot be registered",
+        "'{0}' is not a signal: {1}",
+        "GodotIL2X", DiagnosticSeverity.Error, true);
+
+    private const string SignalSuffix = "EventHandler";
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
@@ -230,9 +238,10 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
 
         List<VirtualMethod> virtuals = FindVirtuals(type, diagnostics);
         List<ExportedMember> exports = FindExports(type, unregisteredBases, diagnostics);
+        List<SignalInfo> signals = FindSignals(type, diagnostics);
         bool isTool = type.GetAttributes().Any(static attribute => attribute.AttributeClass?.ToDisplayString() == "Godot.ToolAttribute");
 
-        string source = WriteClass(type, baseGodotName, isTool, hidesBaseRegister, virtuals, exports);
+        string source = WriteClass(type, baseGodotName, isTool, hidesBaseRegister, virtuals, exports, signals);
         string registerCall = "global::" + fullName + ".GodotRegister();";
         return new ClassResult(fullName, source, registerCall, depth, diagnostics);
     }
@@ -408,6 +417,83 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         return exports;
     }
 
+    /// <summary>The delegates of the class that carry [Signal].</summary>
+    private static List<SignalInfo> FindSignals(INamedTypeSymbol type, List<DiagnosticInfo> diagnostics)
+    {
+        var signals = new List<SignalInfo>();
+        foreach (INamedTypeSymbol nested in type.GetTypeMembers())
+        {
+            if (nested.TypeKind != TypeKind.Delegate ||
+                !nested.GetAttributes().Any(static attribute => attribute.AttributeClass?.ToDisplayString() == "Godot.SignalAttribute"))
+            {
+                continue;
+            }
+            Location? location = nested.Locations.FirstOrDefault();
+            IMethodSymbol? invoke = nested.DelegateInvokeMethod;
+            if (!nested.Name.EndsWith(SignalSuffix, StringComparison.Ordinal) || nested.Name.Length == SignalSuffix.Length)
+            {
+                diagnostics.Add(new DiagnosticInfo(s_signalShape, location, nested.Name, "the name of the delegate has to end in 'EventHandler'"));
+                continue;
+            }
+            if (invoke == null || !invoke.ReturnsVoid || nested.IsGenericType)
+            {
+                diagnostics.Add(new DiagnosticInfo(s_signalShape, location, nested.Name, "the delegate has to return void and must not be generic"));
+                continue;
+            }
+            string name = nested.Name.Substring(0, nested.Name.Length - SignalSuffix.Length);
+            if (type.GetMembers(name).Length > 0 || type.GetMembers("EmitSignal" + name).Length > 0)
+            {
+                diagnostics.Add(new DiagnosticInfo(s_signalShape, location, nested.Name, "the class has a member named '" + name + "' or 'EmitSignal" + name + "' already"));
+                continue;
+            }
+
+            var parameters = new List<SignalParameter>();
+            string? unsupported = null;
+            foreach (IParameterSymbol parameter in invoke.Parameters)
+            {
+                string typeName = parameter.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+                bool isVariant = parameter.Type is INamedTypeSymbol named && named.TypeKind == TypeKind.Struct && named.Name == "Variant" &&
+                    TypeMarshal.IsInBindings(named) && named.ContainingType == null;
+                TypeMarshal marshal = TypeMarshal.For(parameter.Type);
+                if ((!isVariant && !marshal.IsSupported) || parameter.RefKind != RefKind.None)
+                {
+                    unsupported = parameter.Type.ToDisplayString();
+                    break;
+                }
+                string? className = null;
+                if (!isVariant && marshal.Kind == MarshalKind.Object)
+                {
+                    className = GodotClassOf(parameter.Type);
+                }
+                parameters.Add(new SignalParameter(parameter.Name, ToSnakeCase(parameter.Name), typeName, isVariant ? 0 : marshal.VariantType, className, isVariant));
+            }
+            if (unsupported != null)
+            {
+                diagnostics.Add(new DiagnosticInfo(s_signalShape, location, nested.Name, "the type '" + unsupported + "' cannot be an argument of a signal"));
+                continue;
+            }
+            signals.Add(new SignalInfo(name, ToSnakeCase(name), nested.Name, parameters));
+        }
+        return signals;
+    }
+
+    /// <summary>The name inside Godot of the class of an object: the nearest class Godot knows.</summary>
+    private static string? GodotClassOf(ITypeSymbol type)
+    {
+        for (INamedTypeSymbol? current = type as INamedTypeSymbol; current != null; current = current.BaseType)
+        {
+            if (TypeMarshal.IsInBindings(current))
+            {
+                return EngineClassName(current);
+            }
+            if (IsRegistered(current))
+            {
+                return current.Name;
+            }
+        }
+        return null;
+    }
+
     /// <summary>"MaxSpeed" to "max_speed", "HTTPPort" to "http_port", "_speed" to "speed".</summary>
     internal static string ToSnakeCase(string name)
     {
@@ -434,7 +520,7 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         return text.ToString();
     }
 
-    private static string WriteClass(INamedTypeSymbol type, string baseGodotName, bool isTool, bool hidesBaseRegister, List<VirtualMethod> virtuals, List<ExportedMember> exports)
+    private static string WriteClass(INamedTypeSymbol type, string baseGodotName, bool isTool, bool hidesBaseRegister, List<VirtualMethod> virtuals, List<ExportedMember> exports, List<SignalInfo> signals)
     {
         var text = new StringBuilder();
         text.AppendLine("// <auto-generated/>");
@@ -485,6 +571,20 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
             text.Append(body).Append(Registrar).Append(".AddProperty(s_godotClassInfo, ").Append(Literal(export.GodotName)).Append(", ")
                 .Append(export.Marshal.VariantType).Append(", ").Append(export.Marshal.Metadata).Append(", ")
                 .Append(i * 2).Append(", ").Append(i * 2 + 1).AppendLine(");");
+        }
+        foreach (SignalInfo signal in signals)
+        {
+            var names = new StringBuilder();
+            var types = new StringBuilder();
+            var classes = new StringBuilder();
+            foreach (SignalParameter parameter in signal.Parameters)
+            {
+                names.Append(names.Length > 0 ? ", " : "").Append(Literal(parameter.GodotName));
+                types.Append(types.Length > 0 ? ", " : "").Append(parameter.VariantType);
+                classes.Append(classes.Length > 0 ? ", " : "").Append(parameter.ClassName == null ? "null" : Literal(parameter.ClassName));
+            }
+            text.Append(body).Append(Registrar).Append(".AddSignal(s_godotClassInfo, ").Append(Literal(signal.GodotName))
+                .Append(", new string[] { ").Append(names).Append(" }, new int[] { ").Append(types).Append(" }, new string[] { ").Append(classes).AppendLine(" });");
         }
         text.Append(member).AppendLine("}");
 
@@ -561,12 +661,83 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
             text.Append(member).AppendLine("}");
         }
 
+        if (signals.Count > 0)
+        {
+            WriteSignals(text, type, member, body, signals);
+        }
+
         text.Append(indent).AppendLine("}");
         if (indent.Length > 0)
         {
             text.AppendLine("}");
         }
         return text.ToString();
+    }
+
+    /// <summary>For each [Signal] delegate: the name of the signal, the event and the typed emit method.</summary>
+    private static void WriteSignals(StringBuilder text, INamedTypeSymbol type, string member, string body, List<SignalInfo> signals)
+    {
+        const string VariantType = "global::Godot.Variant";
+        const string CallableType = "global::Godot.Callable";
+        string baseType = type.BaseType!.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+
+        text.AppendLine();
+        text.Append(member).Append("/// <summary>The names of the signals of ").Append(type.Name).AppendLine(", for Connect, EmitSignal and ToSignal.</summary>");
+        text.Append(member).Append("public new class SignalName : ").Append(baseType).AppendLine(".SignalName");
+        text.Append(member).AppendLine("{");
+        foreach (SignalInfo signal in signals)
+        {
+            text.Append(body).Append("public static readonly global::Godot.StringName ").Append(signal.Name).Append(" = ").Append(Literal(signal.GodotName)).AppendLine(";");
+        }
+        text.Append(member).AppendLine("}");
+
+        foreach (SignalInfo signal in signals)
+        {
+            var read = new StringBuilder();
+            var signature = new StringBuilder();
+            var values = new StringBuilder();
+            for (int i = 0; i < signal.Parameters.Count; i++)
+            {
+                SignalParameter parameter = signal.Parameters[i];
+                read.Append(i > 0 ? ", " : "").Append("args[").Append(i).Append(']');
+                if (!parameter.IsVariant)
+                {
+                    read.Append(".As<").Append(parameter.TypeName).Append(">()");
+                }
+                signature.Append(i > 0 ? ", " : "").Append(parameter.TypeName).Append(" @").Append(parameter.Name);
+                values.Append(", ");
+                if (parameter.IsVariant)
+                {
+                    values.Append('@').Append(parameter.Name);
+                }
+                else
+                {
+                    values.Append(VariantType).Append(".From(@").Append(parameter.Name).Append(')');
+                }
+            }
+            string trampoline = "GodotTrampoline" + signal.Name;
+            string callable = CallableType + ".CreateWithTrampoline(value, " + trampoline + ", " + signal.Parameters.Count + ")";
+
+            text.AppendLine();
+            text.Append(member).Append("private static ").Append(VariantType).Append(' ').Append(trampoline).AppendLine("(global::System.Delegate target, global::Godot.CallableArgs args)");
+            text.Append(member).AppendLine("{");
+            text.Append(body).Append("((").Append(signal.DelegateName).Append(")target)(").Append(read).AppendLine(");");
+            text.Append(body).AppendLine("return default;");
+            text.Append(member).AppendLine("}");
+            text.AppendLine();
+            text.Append(member).Append("/// <summary>The signal <c>").Append(signal.GodotName).AppendLine("</c>: += connects a handler, -= disconnects it.</summary>");
+            text.Append(member).Append("public event ").Append(signal.DelegateName).Append(' ').AppendLine(signal.Name);
+            text.Append(member).AppendLine("{");
+            text.Append(body).Append("add { GodotConnectEvent(SignalName.").Append(signal.Name).Append(", ").Append(callable).AppendLine("); }");
+            text.Append(body).Append("remove { GodotDisconnectEvent(SignalName.").Append(signal.Name).Append(", ").Append(callable).AppendLine("); }");
+            text.Append(member).AppendLine("}");
+            text.AppendLine();
+            text.Append(member).Append("/// <summary>Emits the signal <c>").Append(signal.GodotName).AppendLine("</c>.</summary>");
+            text.Append(member).Append("protected void EmitSignal").Append(signal.Name).Append('(').Append(signature).AppendLine(")");
+            text.Append(member).AppendLine("{");
+            text.Append(body).Append("EmitSignal(SignalName.").Append(signal.Name).Append(values).AppendLine(");");
+            text.Append(member).AppendLine("}");
+        }
     }
 
     private static string Literal(string value)
@@ -593,6 +764,44 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         public string DeclaringType { get; }
         public List<TypeMarshal> Parameters { get; }
         public TypeMarshal? Returns { get; }
+    }
+
+    private sealed class SignalInfo
+    {
+        public SignalInfo(string name, string godotName, string delegateName, List<SignalParameter> parameters)
+        {
+            Name = name;
+            GodotName = godotName;
+            DelegateName = delegateName;
+            Parameters = parameters;
+        }
+
+        /// <summary>The C# name of the event: the name of the delegate without "EventHandler".</summary>
+        public string Name { get; }
+        public string GodotName { get; }
+        public string DelegateName { get; }
+        public List<SignalParameter> Parameters { get; }
+    }
+
+    private sealed class SignalParameter
+    {
+        public SignalParameter(string name, string godotName, string typeName, int variantType, string? className, bool isVariant)
+        {
+            Name = name;
+            GodotName = godotName;
+            TypeName = typeName;
+            VariantType = variantType;
+            ClassName = className;
+            IsVariant = isVariant;
+        }
+
+        public string Name { get; }
+        public string GodotName { get; }
+        public string TypeName { get; }
+        public int VariantType { get; }
+        /// <summary>For an object: the name of its class inside Godot.</summary>
+        public string? ClassName { get; }
+        public bool IsVariant { get; }
     }
 
     private sealed class ExportedMember

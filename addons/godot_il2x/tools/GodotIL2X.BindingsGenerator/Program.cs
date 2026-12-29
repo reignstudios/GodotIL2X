@@ -66,7 +66,7 @@ internal static class Program
                     written++;
                 }
             }
-            Console.WriteLine($"GodotIL2X bindings: {generator.ClassCount} classes, {generator.MethodCount} methods, {generator.SkippedCount} members left out (see skipped.txt); {written} files changed.");
+            Console.WriteLine($"GodotIL2X bindings: {generator.ClassCount} classes, {generator.MethodCount} methods, {generator.SignalCount} signals, {generator.SkippedCount} members left out (see skipped.txt); {written} files changed.");
             return 0;
         }
         catch (Exception exception)
@@ -162,6 +162,8 @@ internal sealed class Generator
     private readonly Dictionary<string, int> _structSizes = new Dictionary<string, int>();
     private readonly HashSet<string> _globalEnums = new HashSet<string>();
     private readonly Dictionary<string, string> _classEnumNames = new Dictionary<string, string>();
+    // The C# name of each signal, by "Class.signal".
+    private readonly Dictionary<string, string> _signalNames = new Dictionary<string, string>();
     private readonly Dictionary<string, EmittedMethod> _methods = new Dictionary<string, EmittedMethod>();
     private readonly List<string> _skipped = new List<string>();
     private readonly bool _doublePrecision;
@@ -174,6 +176,7 @@ internal sealed class Generator
 
     public int ClassCount => _order.Count;
     public int MethodCount { get; private set; }
+    public int SignalCount { get; private set; }
     public int SkippedCount => _skipped.Count;
     private int _editorClassesLeftOut;
 
@@ -282,6 +285,226 @@ internal sealed class Generator
                 }
             }
         }
+        NameSignals();
+    }
+
+    /// <summary>
+    /// Gives every signal its C# name: the name in PascalCase, with "Signal" behind it when a
+    /// method, property, enum or constant of the class, of a base class or of a derived class
+    /// has that name already (Godot's own C# API does the same).
+    /// </summary>
+    private void NameSignals()
+    {
+        var own = new Dictionary<string, HashSet<string>>();
+        var children = new Dictionary<string, List<string>>();
+        foreach (string className in _order)
+        {
+            JsonElement c = _classes[className];
+            var names = new HashSet<string>();
+            if (c.TryGetProperty("methods", out JsonElement methods))
+            {
+                foreach (JsonElement m in methods.EnumerateArray())
+                {
+                    names.Add(Naming.Pascal(m.GetProperty("name").GetString()!));
+                }
+            }
+            if (c.TryGetProperty("properties", out JsonElement properties))
+            {
+                foreach (JsonElement p in properties.EnumerateArray())
+                {
+                    names.Add(Naming.Pascal(p.GetProperty("name").GetString()!));
+                }
+            }
+            if (c.TryGetProperty("enums", out JsonElement enums))
+            {
+                foreach (JsonElement e in enums.EnumerateArray())
+                {
+                    names.Add(_classEnumNames[className + "." + e.GetProperty("name").GetString()]);
+                }
+            }
+            if (c.TryGetProperty("constants", out JsonElement constants))
+            {
+                foreach (JsonElement constant in constants.EnumerateArray())
+                {
+                    names.Add(Naming.Pascal(constant.GetProperty("name").GetString()!));
+                }
+            }
+            names.Add(Cs(className));
+            names.Add(Naming.Class(className));
+            own[className] = names;
+            string? baseName = BaseOf(className);
+            if (baseName != null)
+            {
+                if (!children.TryGetValue(baseName, out List<string>? list))
+                {
+                    children[baseName] = list = new List<string>();
+                }
+                list.Add(className);
+            }
+        }
+
+        bool BelowHas(string className, string name)
+        {
+            if (!children.TryGetValue(className, out List<string>? list))
+            {
+                return false;
+            }
+            foreach (string child in list)
+            {
+                if (own[child].Contains(name) || BelowHas(child, name))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        foreach (string className in _order)
+        {
+            if (!_classes[className].TryGetProperty("signals", out JsonElement signals))
+            {
+                continue;
+            }
+            foreach (JsonElement signal in signals.EnumerateArray())
+            {
+                string godotName = signal.GetProperty("name").GetString()!;
+                string csharp = Naming.Pascal(godotName);
+                bool taken = s_reservedNames.Contains(csharp) || csharp == "SignalName" || csharp == "ToSignal" || BelowHas(className, csharp);
+                for (string? name = className; name != null && !taken; name = BaseOf(name))
+                {
+                    taken = own[name].Contains(csharp);
+                }
+                _signalNames[className + "." + godotName] = taken ? csharp + "Signal" : csharp;
+            }
+        }
+    }
+
+    /// <summary>True when a base class has a signal with this C# name: the one of the derived class hides it.</summary>
+    private bool BaseHasSignal(string className, string csharpName)
+    {
+        for (string? name = BaseOf(className); name != null; name = BaseOf(name))
+        {
+            if (_classes[name].TryGetProperty("signals", out JsonElement signals))
+            {
+                foreach (JsonElement signal in signals.EnumerateArray())
+                {
+                    if (_signalNames[name + "." + signal.GetProperty("name").GetString()] == csharpName)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /// <summary>
+    /// The signals of a class: for each one an event (and, when the signal has arguments, the
+    /// delegate type of its handlers), and the class SignalName with the names of them all.
+    /// The types go to <paramref name="nested"/>, which for a singleton is its static class.
+    /// </summary>
+    private void WriteSignals(StringBuilder text, StringBuilder nested, string className, bool isSingleton)
+    {
+        JsonElement c = _classes[className];
+        string? baseName = BaseOf(className);
+        // From inside the class of a singleton's instance its nested types are those of the static class.
+        string holder = isSingleton ? "global::Godot." + Naming.Class(className) + "." : "";
+        var names = new StringBuilder();
+
+        if (c.TryGetProperty("signals", out JsonElement signals))
+        {
+            foreach (JsonElement signal in signals.EnumerateArray())
+            {
+                string godotName = signal.GetProperty("name").GetString()!;
+                string label = className + "." + godotName + " (signal)";
+                string csharpName = _signalNames[className + "." + godotName];
+
+                var parameters = new List<Parameter>();
+                string? unsupported = null;
+                if (signal.TryGetProperty("arguments", out JsonElement argumentList))
+                {
+                    foreach (JsonElement argument in argumentList.EnumerateArray())
+                    {
+                        TypeInfo type = Resolve(argument.GetProperty("type").GetString()!, Meta(argument));
+                        if (type.Kind == Kind.Unsupported)
+                        {
+                            unsupported = type.Reason;
+                            break;
+                        }
+                        parameters.Add(new Parameter { Name = Naming.Parameter(argument.GetProperty("name").GetString()!), Type = type });
+                    }
+                }
+                if (unsupported != null)
+                {
+                    _skipped.Add(label + ": " + unsupported);
+                    continue;
+                }
+
+                string hide = !isSingleton && BaseHasSignal(className, csharpName) ? "new " : "";
+                names.AppendLine("            public static readonly StringName " + csharpName + " = \"" + godotName + "\";");
+                string signalName = holder + "SignalName." + csharpName;
+                string delegateType;
+                string connect;
+                if (parameters.Count == 0)
+                {
+                    delegateType = "Action";
+                    connect = "Callable.From(value)";
+                }
+                else
+                {
+                    string delegateName = csharpName + "EventHandler";
+                    delegateType = holder + delegateName;
+                    string trampoline = "GodotTrampoline" + csharpName;
+                    connect = "Callable.CreateWithTrampoline(value, " + trampoline + ", " + parameters.Count.ToString(CultureInfo.InvariantCulture) + ")";
+
+                    var signature = new StringBuilder();
+                    var read = new StringBuilder();
+                    for (int i = 0; i < parameters.Count; i++)
+                    {
+                        string index = i.ToString(CultureInfo.InvariantCulture);
+                        signature.Append(i > 0 ? ", " : "").Append(parameters[i].Type.CSharp).Append(' ').Append(parameters[i].Name);
+                        read.Append(i > 0 ? ", " : "").Append(parameters[i].Type.Kind == Kind.Variant ? "args[" + index + "]" : "args[" + index + "].As<" + parameters[i].Type.CSharp + ">()");
+                    }
+                    nested.AppendLine();
+                    nested.AppendLine("        /// <summary>A handler of the signal <c>" + godotName + "</c>.</summary>");
+                    nested.AppendLine("        public " + hide + "delegate void " + delegateName + "(" + signature + ");");
+
+                    text.AppendLine();
+                    text.AppendLine("        private static Variant " + trampoline + "(Delegate target, CallableArgs args)");
+                    text.AppendLine("        {");
+                    text.AppendLine("            ((" + delegateType + ")target)(" + read + ");");
+                    text.AppendLine("            return default;");
+                    text.AppendLine("        }");
+                }
+
+                text.AppendLine();
+                text.AppendLine("        /// <summary>The signal <c>" + godotName + "</c>: += connects a handler, -= disconnects it.</summary>");
+                text.AppendLine("        public " + hide + "event " + delegateType + " " + csharpName);
+                text.AppendLine("        {");
+                text.AppendLine("            add { GodotConnectEvent(" + signalName + ", " + connect + "); }");
+                text.AppendLine("            remove { GodotDisconnectEvent(" + signalName + ", " + connect + "); }");
+                text.AppendLine("        }");
+                if (_forward != null)
+                {
+                    _forward.AppendLine();
+                    _forward.AppendLine("        public static event " + delegateType + " " + csharpName);
+                    _forward.AppendLine("        {");
+                    _forward.AppendLine("            add { Singleton." + csharpName + " += value; }");
+                    _forward.AppendLine("            remove { Singleton." + csharpName + " -= value; }");
+                    _forward.AppendLine("        }");
+                }
+                SignalCount++;
+            }
+        }
+
+        // Every class has it, so that a derived class finds the names of its base classes in its own.
+        string baseNames = baseName == null ? "" : " : " + (_singletons.Contains(baseName) ? "global::Godot." + Naming.Class(baseName) : Cs(baseName)) + ".SignalName";
+        nested.AppendLine();
+        nested.AppendLine("        /// <summary>The names of the signals of " + className + ", for Connect, EmitSignal and ToSignal.</summary>");
+        nested.AppendLine("        public " + (baseName != null && !isSingleton ? "new " : "") + "class SignalName" + baseNames);
+        nested.AppendLine("        {");
+        nested.Append(names);
+        nested.AppendLine("        }");
     }
 
     public Dictionary<string, string> Run()
@@ -299,7 +522,8 @@ internal sealed class Generator
         var report = new StringBuilder();
         report.AppendLine("What the bindings generator left out of Godot's API, and why.");
         report.AppendLine();
-        report.AppendLine(_order.Count.ToString(CultureInfo.InvariantCulture) + " classes and " + MethodCount.ToString(CultureInfo.InvariantCulture) + " methods and functions were written. "
+        report.AppendLine(_order.Count.ToString(CultureInfo.InvariantCulture) + " classes, " + MethodCount.ToString(CultureInfo.InvariantCulture) + " methods and functions and "
+            + SignalCount.ToString(CultureInfo.InvariantCulture) + " signals were written. "
             + _skipped.Count.ToString(CultureInfo.InvariantCulture) + " members were left out.");
         if (_editorClassesLeftOut > 0)
         {
@@ -341,11 +565,7 @@ internal sealed class Generator
             }
 
 
-            return "needs " + type + " (step 5)";
-        }
-        if (reason.StartsWith("signals are", StringComparison.Ordinal))
-        {
-            return "a signal (step 5)";
+            return "needs " + type;
         }
         if (reason.StartsWith("its getter", StringComparison.Ordinal))
         {
@@ -429,6 +649,9 @@ internal sealed class Generator
                 return new TypeInfo { Kind = Kind.Struct, CSharp = "Rid" };
             case "Callable":
                 return new TypeInfo { Kind = Kind.Callable, CSharp = "Callable", VariantType = 25 };
+            case "Signal":
+                // Passed like a Callable: a struct written by hand that makes Godot's value for the time of a call.
+                return new TypeInfo { Kind = Kind.Callable, CSharp = "Signal", VariantType = 26 };
             case "Array":
                 return new TypeInfo { Kind = Kind.Collection, CSharp = ArrayClass, Handle = ArrayClass, VariantType = 28 };
             case "Dictionary":
@@ -631,7 +854,7 @@ internal sealed class Generator
                 }
                 return false;
             case Kind.Callable:
-                if (value == "Callable()")
+                if (value == "Callable()" || value == "Signal()")
                 {
                     parameter.Default = "default";
                     return true;
@@ -813,6 +1036,8 @@ internal sealed class Generator
                 nested.AppendLine("        public const long " + Naming.Pascal(constant.GetProperty("name").GetString()!) + " = " + constant.GetProperty("value").GetInt64().ToString(CultureInfo.InvariantCulture) + ";");
             }
         }
+        var members = new StringBuilder();
+        WriteSignals(members, nested, className, isSingleton);
         if (!isSingleton)
         {
             text.Append(nested);
@@ -834,13 +1059,7 @@ internal sealed class Generator
             }
         }
 
-        if (c.TryGetProperty("signals", out JsonElement signals))
-        {
-            foreach (JsonElement signal in signals.EnumerateArray())
-            {
-                _skipped.Add(className + "." + signal.GetProperty("name").GetString() + " (signal): signals are not supported yet");
-            }
-        }
+        text.Append(members);
 
         text.AppendLine("    }");
         if (isSingleton)

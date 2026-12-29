@@ -14,7 +14,7 @@ namespace Godot;
 /// nothing inside Godot and needs no <c>Dispose</c>. An array or a dictionary is
 /// held as its C# object, which is a reference to Godot's: nothing is copied.
 /// (A packed array is held as a value of Godot, which is released with the C# object.
-/// A callable is held as the C# <see cref="Callable"/>.)
+/// A callable is held as the C# <see cref="Callable"/>, a signal as the C# <see cref="Signal"/>.)
 ///
 /// Conversions to a Variant are implicit, conversions from it explicit:
 /// <c>Variant v = 5; int i = (int)v;</c> or <c>v.AsInt32()</c>. A conversion to
@@ -223,6 +223,7 @@ public readonly unsafe partial struct Variant : IEquatable<Variant>
                 break;
             }
             case Type.Callable: CallableToNative(destination); break;
+            case Type.Signal: SignalToNative(destination); break;
             default:
                 ((NativeVariantOwner)_object!).CopyTo(destination);
                 break;
@@ -286,6 +287,7 @@ public readonly unsafe partial struct Variant : IEquatable<Variant>
             case Type.Dictionary:
                 return new Variant(type, default, new Godot.Collections.Dictionary(ReadNative<nint>(type, source)));
             case Type.Callable: return CallableFromNative(source);
+            case Type.Signal: return SignalFromNative(source);
             default:
                 // A type that is kept as Godot's value.
                 return new Variant(type, default, new NativeVariantOwner(source));

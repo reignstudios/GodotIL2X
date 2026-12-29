@@ -81,6 +81,7 @@ public readonly unsafe partial struct Variant
         if (typeof(T) == typeof(Projection)) { return CreateFrom(Unsafe.As<T, Projection>(ref value)); }
         if (typeof(T) == typeof(Rid)) { return CreateFrom(Unsafe.As<T, Rid>(ref value)); }
         if (typeof(T) == typeof(Callable)) { return CreateFrom(Unsafe.As<T, Callable>(ref value)); }
+        if (typeof(T) == typeof(Signal)) { return CreateFrom(Unsafe.As<T, Signal>(ref value)); }
         if (typeof(T).IsEnum)
         {
             switch (Unsafe.SizeOf<T>())
@@ -154,6 +155,7 @@ public readonly unsafe partial struct Variant
         if (typeof(T) == typeof(NodePath)) { return Type.NodePath; }
         if (typeof(T) == typeof(Rid)) { return Type.Rid; }
         if (typeof(T) == typeof(Callable)) { return Type.Callable; }
+        if (typeof(T) == typeof(Signal)) { return Type.Signal; }
         if (typeof(T) == typeof(Godot.Collections.Array)) { return Type.Array; }
         if (typeof(T) == typeof(Godot.Collections.Dictionary)) { return Type.Dictionary; }
         if (typeof(T).IsEnum) { return Type.Int; }
@@ -233,6 +235,12 @@ public readonly unsafe partial struct Variant
         {
             Callable callable = AsCallable();
             result = Unsafe.As<Callable, T>(ref callable);
+            return true;
+        }
+        if (typeof(T) == typeof(Signal))
+        {
+            Signal signal = AsSignal();
+            result = Unsafe.As<Signal, T>(ref signal);
             return true;
         }
         if (_type == Type.Object && _object is T typed)

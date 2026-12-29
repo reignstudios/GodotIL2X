@@ -46,6 +46,19 @@ namespace Godot
     }
 
     /// <summary>
+    /// On a delegate declared in a node class, whose name ends in "EventHandler":
+    /// <c>[Signal] public delegate void HealthChangedEventHandler(int health);</c> gives the
+    /// class the signal <c>health_changed</c> (the name in snake_case, as for an exported
+    /// member), which GDScript and the editor see and connect to. The source generator
+    /// writes the event <c>HealthChanged</c>, the method <c>EmitSignalHealthChanged</c> and
+    /// the name <c>SignalName.HealthChanged</c>.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Delegate)]
+    public sealed class SignalAttribute : Attribute
+    {
+    }
+
+    /// <summary>
     /// Makes a node class run inside the editor too. Without it the editor shows
     /// the node and its properties but does not run its C# code.
     /// </summary>

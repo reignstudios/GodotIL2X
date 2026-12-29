@@ -86,6 +86,8 @@ public readonly unsafe partial struct Callable : IEquatable<Callable>
     private readonly CallableTrampoline? _trampoline;
     // Of a delegate: how many arguments it takes, or -1 when the trampoline checks that itself.
     private readonly int _argumentCount;
+    // Of a delegate: the Godot object the callable belongs to, when that is not the delegate's own target.
+    private readonly GodotObject? _owner;
     // A callable only Godot can take apart, kept as Godot's value.
     private readonly NativeVariantOwner? _native;
 
@@ -97,16 +99,18 @@ public readonly unsafe partial struct Callable : IEquatable<Callable>
         _delegate = null;
         _trampoline = null;
         _argumentCount = -1;
+        _owner = null;
         _native = null;
     }
 
-    private Callable(Delegate target, CallableTrampoline trampoline, int argumentCount)
+    private Callable(Delegate target, CallableTrampoline trampoline, int argumentCount, GodotObject? owner = null)
     {
         _target = null;
         _method = null;
         _delegate = target ?? throw new ArgumentNullException(nameof(target));
         _trampoline = trampoline ?? throw new ArgumentNullException(nameof(trampoline));
         _argumentCount = argumentCount;
+        _owner = owner;
         _native = null;
     }
 
@@ -117,6 +121,7 @@ public readonly unsafe partial struct Callable : IEquatable<Callable>
         _delegate = null;
         _trampoline = null;
         _argumentCount = -1;
+        _owner = null;
         _native = native;
     }
 
@@ -130,6 +135,17 @@ public readonly unsafe partial struct Callable : IEquatable<Callable>
     public static Callable CreateWithTrampoline(Delegate target, CallableTrampoline trampoline, int argumentCount)
     {
         return new Callable(target, trampoline, argumentCount);
+    }
+
+    /// <summary>
+    /// As <see cref="CreateWithTrampoline(Delegate, CallableTrampoline, int)"/>, for a delegate that
+    /// belongs to a Godot object other than its own target: once <paramref name="owner"/> is freed
+    /// the callable is not called any more, and signals drop their connections to it.
+    /// </summary>
+    [EditorBrowsable(EditorBrowsableState.Never)]
+    public static Callable CreateWithTrampoline(Delegate target, CallableTrampoline trampoline, int argumentCount, GodotObject? owner)
+    {
+        return new Callable(target, trampoline, argumentCount, owner);
     }
 
     /// <summary>The object whose method this is. Null for a C# delegate and for a callable only Godot can take apart.</summary>
@@ -155,7 +171,7 @@ public readonly unsafe partial struct Callable : IEquatable<Callable>
         *destination = default;
         if (_delegate != null)
         {
-            CustomCallables.Create(destination, _delegate, _trampoline!, _argumentCount);
+            CustomCallables.Create(destination, _delegate, _trampoline!, _argumentCount, _owner);
         }
         else if (_native != null)
         {
@@ -189,7 +205,7 @@ public readonly unsafe partial struct Callable : IEquatable<Callable>
         CustomCallable? custom = CustomCallables.Find(source);
         if (custom != null)
         {
-            return new Callable(custom.Target, custom.Trampoline, custom.ArgumentCount);
+            return new Callable(custom.Target, custom.Trampoline, custom.ArgumentCount, custom.Owner);
         }
         if (s_isNull.Bool(source))
         {

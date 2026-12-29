@@ -31,6 +31,8 @@ internal enum MarshalKind
     PackedStringArray,
     /// <summary>Godot.Callable.</summary>
     Callable,
+    /// <summary>Godot.Signal.</summary>
+    Signal,
 }
 
 /// <summary>
@@ -141,6 +143,10 @@ internal readonly struct TypeMarshal
             {
                 return new TypeMarshal(MarshalKind.Callable, name, 25, 0);
             }
+            else if (named.TypeKind == TypeKind.Struct && named.Name == "Signal")
+            {
+                return new TypeMarshal(MarshalKind.Signal, name, 26, 0);
+            }
             else if (named.TypeKind == TypeKind.Struct)
             {
                 int variantType = StructVariantType(named.Name);
@@ -224,6 +230,7 @@ internal readonly struct TypeMarshal
             case MarshalKind.PackedArray: return Helper + ".ReadPackedArray<" + TypeName + ">(" + VariantType + ", " + address + ")";
             case MarshalKind.PackedStringArray: return Helper + ".ReadPackedStringArray(" + address + ")";
             case MarshalKind.Callable: return Helper + ".ReadCallable(" + address + ")";
+            case MarshalKind.Signal: return Helper + ".ReadSignal(" + address + ")";
             default: return "default";
         }
     }
@@ -250,6 +257,7 @@ internal readonly struct TypeMarshal
             case MarshalKind.PackedArray: return Helper + ".WritePackedArray<" + TypeName + ">(" + VariantType + ", " + address + ", " + value + ");";
             case MarshalKind.PackedStringArray: return Helper + ".WritePackedStringArray(" + address + ", " + value + ");";
             case MarshalKind.Callable: return Helper + ".WriteCallable(" + address + ", " + value + ");";
+            case MarshalKind.Signal: return Helper + ".WriteSignal(" + address + ", " + value + ");";
             default: return ";";
         }
     }

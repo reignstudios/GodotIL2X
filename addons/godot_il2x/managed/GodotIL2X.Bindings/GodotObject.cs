@@ -597,6 +597,36 @@ public unsafe partial class GodotObject : IDisposable
     }
 
     /// <summary>What Godot's <c>str()</c> gives for the object, such as "Box:&lt;MeshInstance3D#123&gt;".</summary>
+    // ---- Signals ----
+
+    /// <summary>
+    /// Waits for one emit of a signal of <paramref name="source"/>:
+    /// <c>await ToSignal(timer, Timer.SignalName.Timeout);</c>. The method continues inside the
+    /// emit, on the thread that emits, and gets the arguments of the signal. It never continues
+    /// when <paramref name="source"/> or this object is freed first.
+    /// </summary>
+    public SignalAwaiter ToSignal(GodotObject source, StringName signal)
+    {
+        return new SignalAwaiter(source, signal, this);
+    }
+
+    /// <summary>What <c>+=</c> on the event of a signal does. For generated code.</summary>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    protected internal void GodotConnectEvent(StringName signal, Callable callable)
+    {
+        Connect(signal, callable);
+    }
+
+    /// <summary>What <c>-=</c> on the event of a signal does: nothing when the handler is not connected. For generated code.</summary>
+    [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+    protected internal void GodotDisconnectEvent(StringName signal, Callable callable)
+    {
+        if (IsConnected(signal, callable))
+        {
+            Disconnect(signal, callable);
+        }
+    }
+
     public override string ToString()
     {
         void* ptr = _ptr;
