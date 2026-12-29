@@ -59,9 +59,12 @@ IL2X has nothing to do with Godot. Nothing Godot-specific goes into it, and its 
 
 It must print exactly `SELFTEST frame=60 rotation_y=0.983334` and exit with code 0, on every runtime. (The value is 59/60 because `Main` is processed before its child `Box`.)
 
+The runtime is the one of `addons/godot_il2x/godot_il2x.cfg` unless the environment variable `GODOT_IL2X_RUNTIME` (`dotnet` or `il2x`) names another; the first line Godot prints says which one runs (`GodotIL2X: ..., runtime: il2x`). An exported game runs the same test: `<exported executable> --headless --fixed-fps 60 -- --selftest`. The test has to pass in the project and in an export, on both runtimes, and with IL2X for each of `msvc`, `clang` and `llvm`.
+
 ## Layout
 
-- `project.godot`, `main.tscn`, `self_test.gd`: the test project.
+- `project.godot`, `main.tscn`, `self_test.gd`, `export_presets.cfg`: the test project.
+- `export/`: exported games, one folder per runtime (ignored by git).
 - `GodotIL2X.csproj` and the game's `.cs` files in the root: the game assembly.
 - `addons/godot_il2x/`: the extension. `native/` (C source and its build script), `managed/` (bindings, source generators, loader), `tools/` (the bindings generator, which the build of the bindings runs, and `publish.ps1`), `bin/` (built files, ignored by git), and the `.gdextension` file.
 
