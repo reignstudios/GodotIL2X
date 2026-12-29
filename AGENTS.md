@@ -63,7 +63,7 @@ It must print exactly `SELFTEST frame=60 rotation_y=0.983334` and exit with code
 
 - `project.godot`, `main.tscn`, `self_test.gd`: the test project.
 - `GodotIL2X.csproj` and the game's `.cs` files in the root: the game assembly.
-- `addons/godot_il2x/`: the extension. `native/` (C source and its build script), `managed/` (bindings, source generators, loader), `tools/` (bindings generator), `bin/` (built files, ignored by git), and the `.gdextension` file.
+- `addons/godot_il2x/`: the extension. `native/` (C source and its build script), `managed/` (bindings, source generators, loader), `tools/` (the bindings generator, which the build of the bindings runs), `bin/` (built files, ignored by git), and the `.gdextension` file.
 
 ## Building
 
@@ -84,6 +84,10 @@ All commands run from the root of this repository, in PowerShell. `<godot>` is t
    ```
 
    The game's assembly goes to `.godot/godot_il2x/bin/<configuration>/`. The build also writes `addons/godot_il2x/bin/godot_il2x_game.cfg`, which tells the native library where the assembly of the last build is.
+
+   The same build writes the engine classes of the bindings. It builds the bindings generator (`addons/godot_il2x/tools/GodotIL2X.BindingsGenerator`) and runs it on the `extension_api.json` that step 1 dumped, so step 1 comes first. The generated C# goes to `addons/godot_il2x/managed/GodotIL2X.Bindings/obj/Generated/`; it is never checked in, and it is written again only when the API file, the generator or the class list changes. `skipped.txt` in that folder lists every member that was left out and why.
+
+   Which classes are written is the property `GodotBindingClasses` of the bindings project: names separated by `;` (base classes come with them), or `all`. The default is `MeshInstance3D`, which is what the test scene needs. To try the whole API: `dotnet build addons/godot_il2x/managed/GodotIL2X.Bindings -p:GodotBindingClasses=all`, and a plain `dotnet build` afterwards goes back to the default.
 
 3. **Let Godot find the extension** once after a fresh checkout (this writes `.godot/`):
 

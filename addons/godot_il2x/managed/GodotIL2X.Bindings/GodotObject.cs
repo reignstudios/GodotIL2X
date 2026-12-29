@@ -26,7 +26,6 @@ public unsafe partial class GodotObject : IDisposable
     {
     }
 
-    private const int NotificationPostinitialize = 0;
     // Hash of Object.notification in extension_api.json.
     private const long NotificationHash = 4023243586;
 
@@ -37,6 +36,10 @@ public unsafe partial class GodotObject : IDisposable
     // that class must not send the "postinitialize" notification, the caller does.
     [ThreadStatic]
     private static ClassInfo? t_engineCreating;
+
+    // The tie of the wrapper being made, for BindingCreate.
+    [ThreadStatic]
+    private static nint t_pendingBinding;
 
     private void* _ptr;
     private ulong _instanceId;
@@ -78,7 +81,7 @@ public unsafe partial class GodotObject : IDisposable
         }
         else
         {
-            SendNotification(NotificationPostinitialize);
+            SendNotification((int)NotificationPostinitialize);
         }
     }
 
@@ -98,8 +101,16 @@ public unsafe partial class GodotObject : IDisposable
         }
         else
         {
+            // object_set_instance_binding is only for an object that was just made.
+            // An object that lived before gets its tie through the create callback.
             _bindingHandle = GCHandle.Alloc(this, GCHandleType.Weak);
-            SetBinding();
+            GDExtensionInstanceBindingCallbacks callbacks;
+            callbacks.CreateCallback = &BindingCreate;
+            callbacks.FreeCallback = &BindingFree;
+            callbacks.ReferenceCallback = &BindingReference;
+            t_pendingBinding = GCHandle.ToIntPtr(_bindingHandle);
+            Native.ObjectGetInstanceBinding(nativePtr, Native.Library, &callbacks);
+            t_pendingBinding = 0;
         }
     }
 
@@ -194,7 +205,7 @@ public unsafe partial class GodotObject : IDisposable
         }
         if (notifyPostinitialize)
         {
-            instance.SendNotification(NotificationPostinitialize);
+            instance.SendNotification((int)NotificationPostinitialize);
         }
         return instance._ptr;
     }
@@ -263,6 +274,13 @@ public unsafe partial class GodotObject : IDisposable
         callbacks.FreeCallback = &BindingFree;
         callbacks.ReferenceCallback = &BindingReference;
         Native.ObjectSetInstanceBinding(_ptr, Native.Library, (void*)GCHandle.ToIntPtr(_bindingHandle), &callbacks);
+    }
+
+    /// <summary>Godot asks for the tie of an object that has none: the one the wrapper just made.</summary>
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void* BindingCreate(void* token, void* instance)
+    {
+        return (void*)t_pendingBinding;
     }
 
     /// <summary>Godot destroys the object, or the tie was removed on request.</summary>

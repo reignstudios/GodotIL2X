@@ -12,4 +12,57 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
 
+  <!-- The engine classes are written at build time by the bindings generator, from the
+       extension_api.json that native/build.ps1 dumped from the Godot in use. They go to
+       obj/Generated, which git ignores.
+
+       GodotApiJson         the API file to read.
+       GodotBindingClasses  the classes to write, separated by ";" (their base classes come
+                            with them), or "all" for every class of the API. -->
+  <PropertyGroup>
+    <GodotApiJson Condition="'$(GodotApiJson)' == ''">$(MSBuildThisFileDirectory)..\..\native\godot_api\extension_api.json</GodotApiJson>
+    <GodotBindingClasses Condition="'$(GodotBindingClasses)' == ''">MeshInstance3D</GodotBindingClasses>
+    <GodotIL2XGeneratedDir>$(MSBuildThisFileDirectory)obj\Generated</GodotIL2XGeneratedDir>
+    <GodotIL2XGeneratorArguments Condition="'$(GodotBindingClasses)' == 'all'">--all</GodotIL2XGeneratorArguments>
+    <GodotIL2XGeneratorArguments Condition="'$(GodotBindingClasses)' != 'all'">--classes "$(GodotBindingClasses)"</GodotIL2XGeneratorArguments>
+    <GodotIL2XDotnet>$(DOTNET_HOST_PATH)</GodotIL2XDotnet>
+    <GodotIL2XDotnet Condition="'$(GodotIL2XDotnet)' == ''">dotnet</GodotIL2XDotnet>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Built before this project; only run, never referenced. -->
+    <ProjectReference Include="..\..\tools\GodotIL2X.BindingsGenerator\GodotIL2X.BindingsGenerator.csproj"
+                      ReferenceOutputAssembly="false"
+                      Private="false"
+                      SetConfiguration="Configuration=Release"
+                      OutputItemType="GodotIL2XGeneratorAssembly" />
+  </ItemGroup>
+
+  <Target Name="GodotIL2XCheckApi" BeforeTargets="GodotIL2XGenerateBindings">
+    <Error Condition="!Exists('$(GodotApiJson)')"
+           Text="GodotIL2X: Godot's API file is missing ($(GodotApiJson)). Dump it from your Godot editor first: run addons/godot_il2x/native/build.ps1 -Godot &lt;path of the Godot console executable&gt;." />
+    <!-- A change of the class list has to run the generator again. -->
+    <MakeDir Directories="$(GodotIL2XGeneratedDir)" />
+    <WriteLinesToFile File="$(GodotIL2XGeneratedDir)\arguments.txt"
+                      Lines="$(GodotIL2XGeneratorArguments)"
+                      Overwrite="true"
+                      WriteOnlyWhenDifferent="true" />
+  </Target>
+
+  <Target Name="GodotIL2XGenerateBindings"
+          DependsOnTargets="ResolveProjectReferences"
+          Inputs="$(GodotApiJson);@(GodotIL2XGeneratorAssembly);$(GodotIL2XGeneratedDir)\arguments.txt;$(MSBuildThisFileFullPath)"
+          Outputs="$(GodotIL2XGeneratedDir)\generated.stamp">
+    <Exec Command="&quot;$(GodotIL2XDotnet)&quot; &quot;@(GodotIL2XGeneratorAssembly)&quot; &quot;$(GodotApiJson)&quot; &quot;$(GodotIL2XGeneratedDir)&quot; $(GodotIL2XGeneratorArguments)" />
+    <Touch Files="$(GodotIL2XGeneratedDir)\generated.stamp" AlwaysCreate="true" />
+  </Target>
+
+  <!-- Its own target, so that the files are compiled also when the generator had nothing to do. -->
+  <Target Name="GodotIL2XIncludeBindings" BeforeTargets="CoreCompile" DependsOnTargets="GodotIL2XGenerateBindings">
+    <ItemGroup>
+      <Compile Include="$(GodotIL2XGeneratedDir)\*.g.cs" />
+      <FileWrites Include="$(GodotIL2XGeneratedDir)\*" />
+    </ItemGroup>
+  </Target>
+
 </Project>
