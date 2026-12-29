@@ -1,0 +1,12 @@
+<Project>
+
+  <Import Project="addons/godot_il2x/managed/GodotIL2X.Game.props" />
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <Import Project="addons/godot_il2x/managed/GodotIL2X.Game.targets" />
+
+</Project>

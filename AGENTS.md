@@ -77,8 +77,18 @@ All commands run from the root of this repository, in PowerShell. `<godot>` is t
 
    The first run dumps `gdextension_interface.h` and `extension_api.json` from that editor into `addons/godot_il2x/native/godot_api/` (ignored by git). Later runs need no `-Godot`; `-RedumpApi` dumps again after a Godot update. The environment variable `GODOT` works in place of `-Godot`.
 
-2. **Let Godot find the extension** once after a fresh checkout (this writes `.godot/`):
+2. **C# projects** (the game, and with it the loader, which goes to `addons/godot_il2x/bin/`):
+
+   ```text
+   dotnet build
+   ```
+
+   The game's assembly goes to `.godot/godot_il2x/bin/<configuration>/`. The build also writes `addons/godot_il2x/bin/godot_il2x_game.cfg`, which tells the native library where the assembly of the last build is.
+
+3. **Let Godot find the extension** once after a fresh checkout (this writes `.godot/`):
 
    ```text
    <godot> --headless --path . --import
    ```
+
+The native library reads `addons/godot_il2x/godot_il2x.cfg` (`runtime = dotnet`); the environment variable `GODOT_IL2X_RUNTIME` overrides it. When .NET 10 or the game's assembly is missing, Godot prints an error and keeps running without the C# classes.

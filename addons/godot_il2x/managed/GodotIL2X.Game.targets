@@ -1,0 +1,21 @@
+<Project>
+
+  <!-- Last import of a game project. -->
+
+  <Import Project="Sdk.targets" Sdk="Microsoft.NET.Sdk" />
+
+  <!-- Tells the native library what was built last and where it is. The path is
+       relative to the addon's bin folder, where the file is written. -->
+  <Target Name="GodotIL2XWriteGameSettings" AfterTargets="Build">
+    <ItemGroup>
+      <GodotIL2XGameSetting Include="# Written by the build of the game's C# project. Do not edit." />
+      <GodotIL2XGameSetting Include="dotnet_assembly = $([MSBuild]::MakeRelative('$(GodotIL2XBinDir)', '$(TargetPath)'))" />
+    </ItemGroup>
+    <MakeDir Directories="$(GodotIL2XBinDir)" />
+    <WriteLinesToFile File="$(GodotIL2XBinDir)godot_il2x_game.cfg"
+                      Lines="@(GodotIL2XGameSetting)"
+                      Overwrite="true"
+                      WriteOnlyWhenDifferent="true" />
+  </Target>
+
+</Project>

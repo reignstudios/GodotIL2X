@@ -5,7 +5,8 @@ Builds the native library of GodotIL2X (godot_il2x.dll) with MSVC for Windows x6
 .DESCRIPTION
 1. Dumps gdextension_interface.h and extension_api.json from the Godot editor
    into native/godot_api (ignored by git), if they are not there yet.
-2. Compiles native/src/*.c with the newest Visual Studio that has the C++ x64 tools.
+2. Compiles native/src/*.c with the newest Visual Studio that has the C++ x64 tools,
+   and links the static nethost library of the .NET 10 SDK (it finds .NET at run time).
 3. Writes addons/godot_il2x/bin/godot_il2x.dll.
 
 .PARAMETER Godot
@@ -14,6 +15,10 @@ are missing or -RedumpApi is given. Defaults to the environment variable GODOT.
 
 .PARAMETER RedumpApi
 Dump the header and the API description again, for example after a Godot update.
+
+.PARAMETER DotnetRoot
+The folder of the .NET installation that has the SDK. Defaults to the environment
+variable DOTNET_ROOT, then to the folder of the dotnet command on the PATH.
 
 .PARAMETER DebugSymbols
 Build without optimization and with a .pdb.
@@ -24,6 +29,7 @@ Build without optimization and with a .pdb.
 param(
     [string]$Godot = $env:GODOT,
     [switch]$RedumpApi,
+    [string]$DotnetRoot = $env:DOTNET_ROOT,
     [switch]$DebugSymbols
 )
 
@@ -79,7 +85,32 @@ if (-not (Test-Path $vcvars)) {
     throw "vcvars64.bat was not found in $vsDir"
 }
 
-# ---- 3. Compile and link ----
+# ---- 3. nethost of the .NET 10 SDK ----
+
+if (-not $DotnetRoot) {
+    $dotnet = Get-Command dotnet -ErrorAction SilentlyContinue
+    if (-not $dotnet) {
+        throw "The dotnet command was not found. Install the .NET 10 SDK, or pass -DotnetRoot <folder>."
+    }
+    $DotnetRoot = Split-Path -Parent $dotnet.Source
+}
+$hostPacks = Join-Path $DotnetRoot 'packs\Microsoft.NETCore.App.Host.win-x64'
+$hostPack = $null
+if (Test-Path $hostPacks) {
+    $hostPack = Get-ChildItem $hostPacks -Directory |
+        Where-Object { $_.Name -match '^10\.\d+\.\d+' } |
+        Sort-Object { [version]($_.Name -replace '-.*$', '') } |
+        Select-Object -Last 1
+}
+if (-not $hostPack) {
+    throw "The .NET 10 SDK was not found in $DotnetRoot (no packs\Microsoft.NETCore.App.Host.win-x64\10.*)."
+}
+$nethostDir = Join-Path $hostPack.FullName 'runtimes\win-x64\native'
+if (-not (Test-Path (Join-Path $nethostDir 'libnethost.lib'))) {
+    throw "libnethost.lib was not found in $nethostDir"
+}
+
+# ---- 4. Compile and link ----
 
 New-Item -ItemType Directory -Force $objDir | Out-Null
 New-Item -ItemType Directory -Force $binDir | Out-Null
@@ -93,9 +124,9 @@ if ($DebugSymbols) {
 } else {
     $compile += @('/O2', '/DNDEBUG')
 }
-$compile += @("/I`"$apiDir`"", "/Fo`"$objDir\\`"", "/Fe`"$output`"")
+$compile += @("/I`"$apiDir`"", "/I`"$nethostDir`"", "/Fo`"$objDir\\`"", "/Fe`"$output`"")
 
-$link = @('/link', '/NOLOGO', "/IMPLIB:`"$objDir\godot_il2x.lib`"")
+$link = @('/link', '/NOLOGO', "/IMPLIB:`"$objDir\godot_il2x.lib`"", "`"$nethostDir\libnethost.lib`"", 'advapi32.lib')
 if ($DebugSymbols) {
     $link += @('/DEBUG', "/PDB:`"$binDir\godot_il2x.pdb`"")
 }
@@ -112,7 +143,7 @@ $lines = @(
 )
 Set-Content -Path $batch -Value $lines -Encoding Ascii
 
-Write-Host "Compiling with $vsDir"
+Write-Host "Compiling with $vsDir and nethost $($hostPack.Name)"
 & cmd.exe /c "`"$batch`""
 if ($LASTEXITCODE -ne 0) {
     throw "The build of godot_il2x.dll failed."

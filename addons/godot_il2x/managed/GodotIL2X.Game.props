@@ -1,0 +1,41 @@
+<Project>
+
+  <!-- First import of a game project (see GodotIL2X.csproj in the project root).
+       It replaces <Project Sdk="Microsoft.NET.Sdk">, because the folders of the
+       build output have to be set before the .NET SDK reads them. -->
+
+  <PropertyGroup>
+    <GodotIL2XManagedDir>$(MSBuildThisFileDirectory)</GodotIL2XManagedDir>
+    <GodotIL2XBinDir>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\bin\'))</GodotIL2XBinDir>
+
+    <!-- Build output goes under .godot/, which Godot does not scan and git ignores. -->
+    <GodotIL2XWorkDir>$(MSBuildProjectDirectory)\.godot\godot_il2x\</GodotIL2XWorkDir>
+    <BaseIntermediateOutputPath>$(GodotIL2XWorkDir)obj\</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(GodotIL2XWorkDir)bin\</BaseOutputPath>
+  </PropertyGroup>
+
+  <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
+
+  <PropertyGroup>
+    <!-- The entry method godot_il2x_init has to be in the assembly that has Main,
+         so the game is an Exe. Nothing ever starts it as a program. -->
+    <OutputType>Exe</OutputType>
+    <UseAppHost>false</UseAppHost>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+    <!-- The extension's own C# is built by its own projects. -->
+    <DefaultItemExcludes>$(DefaultItemExcludes);addons/godot_il2x/**;.godot/**</DefaultItemExcludes>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Not referenced by the game's code; listed so that "dotnet build" of the game
+         also builds the loader into the addon's bin folder. Always Release, so a
+         Debug and a Release build of the game do not rewrite it in turn. -->
+    <ProjectReference Include="$(GodotIL2XManagedDir)GodotIL2X.Loader\GodotIL2X.Loader.csproj"
+                      ReferenceOutputAssembly="false"
+                      Private="false"
+                      SetConfiguration="Configuration=Release" />
+  </ItemGroup>
+
+</Project>

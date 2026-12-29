@@ -146,16 +146,16 @@ static void set_empty_initialization(GDExtensionInitialization *r_initialization
 	r_initialization->deinitialize = initialize_nothing;
 }
 
-/* ---- The C# side's deinitialize is wrapped, so the runtime is stopped after the last level. ---- */
+/* ---- The C# side's deinitialize is wrapped, so the runtime is stopped after the last level.
+ * Godot deinitializes every level down to core, whatever the minimum level is. ---- */
 
 static GDExtensionDeinitializeCallback s_managed_deinitialize = NULL;
-static GDExtensionInitializationLevel s_minimum_level = GDEXTENSION_INITIALIZATION_SCENE;
 
 static void deinitialize_and_stop(void *p_userdata, GDExtensionInitializationLevel p_level) {
 	if (s_managed_deinitialize != NULL) {
 		s_managed_deinitialize(p_userdata, p_level);
 	}
-	if (p_level == s_minimum_level && s_runtime != NULL) {
+	if (p_level == GDEXTENSION_INITIALIZATION_CORE && s_runtime != NULL) {
 		s_runtime->stop();
 		s_runtime = NULL;
 		gdil2x_config_free();
@@ -204,7 +204,6 @@ GDIL2X_EXPORT GDExtensionBool godot_il2x_entry(GDExtensionInterfaceGetProcAddres
 	}
 
 	s_runtime = runtime;
-	s_minimum_level = r_initialization->minimum_initialization_level;
 	s_managed_deinitialize = r_initialization->deinitialize;
 	r_initialization->deinitialize = deinitialize_and_stop;
 	return true;
