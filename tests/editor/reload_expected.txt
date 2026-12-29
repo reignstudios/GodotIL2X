@@ -36,5 +36,6 @@ PASS reload.cleanup.is_loaded
 PASS reload.cleanup.classes_are_gone
 PASS reload.cleanup.values_outlive_the_class
 PASS reload.cleanup.other_classes_are_untouched
+PASS reload.outside_build.is_taken_when_the_editor_gets_the_focus
 PASS reload.help.has_the_class_after_the_loads
-RELOADTEST passed=39 failed=0
+RELOADTEST passed=40 failed=0

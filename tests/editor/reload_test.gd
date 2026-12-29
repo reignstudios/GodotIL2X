@@ -149,6 +149,18 @@ func _process(_delta: float) -> bool:
 				_after_cleanup()
 				_next()
 		6:
+			# A build made outside the editor: the assembly on disk is newer than the one that
+			# is loaded. (Written again with the same bytes, until its time, in whole seconds, is another.)
+			if _outside_build() or _frames > FRAME_LIMIT:
+				# The editor's window gets the focus again.
+				_plugin().notification(NOTIFICATION_APPLICATION_FOCUS_IN)
+				_next()
+		7:
+			if _reloaded() or _frames > FRAME_LIMIT:
+				_check("outside_build.is_taken_when_the_editor_gets_the_focus", _load_count() == 15 and _earlier_loads() == 0 and _typed.get("speed") == 11,
+					"loads %s, earlier loads in memory %s" % [_load_count(), _earlier_loads()])
+				_next()
+		8:
 			# After each load the editor makes its class reference again, on another thread.
 			# Asking for a page waits for that thread. (An editor that is closed while the
 			# thread still works crashes in Godot's own code, which is why this step is last.)
@@ -156,7 +168,7 @@ func _process(_delta: float) -> bool:
 			if text.contains("For the reload test") or _frames > FRAME_LIMIT:
 				_check("help.has_the_class_after_the_loads", text.contains("How many times the editor has loaded the C# code."), text)
 				_next()
-		7:
+		9:
 			# What the thread handed to the main thread has run by now.
 			if _frames > 2:
 				_end()
@@ -181,6 +193,34 @@ func _check(name: String, condition: bool, what: String = "") -> void:
 	else:
 		_failed += 1
 		print("FAIL reload.%s%s" % [name, "" if what.is_empty() else ": " + what])
+
+
+## The assembly the last build wrote, as the file godot_il2x_game.cfg names it.
+func _assembly_path() -> String:
+	for line in FileAccess.get_file_as_string("res://addons/godot_il2x/bin/godot_il2x_game.cfg").split("\n"):
+		if line.begins_with("dotnet_assembly"):
+			var relative := line.get_slice("=", 1).strip_edges().replace("\\", "/")
+			return ProjectSettings.globalize_path("res://addons/godot_il2x/bin").path_join(relative).simplify_path()
+	return ""
+
+
+var _assembly_time := 0
+
+
+## Writes the assembly again as it is. True once the file has another time than before.
+func _outside_build() -> bool:
+	var path := _assembly_path()
+	if path.is_empty() or not FileAccess.file_exists(path):
+		return false
+	if _frames % 10 != 1:
+		return false
+	if _assembly_time == 0:
+		_assembly_time = FileAccess.get_modified_time(path)
+	var bytes := FileAccess.get_file_as_bytes(path)
+	var file := FileAccess.open(path, FileAccess.WRITE)
+	file.store_buffer(bytes)
+	file.close()
+	return FileAccess.get_modified_time(path) != _assembly_time
 
 
 ## The build plugin, which the editor makes of the C# class by itself: a new one after each load.
