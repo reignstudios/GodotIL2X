@@ -31,6 +31,29 @@ public partial class ClassesTest : TestCase
         Guard(Counted);
         Guard(Scene);
         Guard(SavedResource);
+        Guard(EditorClasses);
+    }
+
+    /// <summary>
+    /// The classes of the editor are part of the bindings, and the project has a plugin of
+    /// the editor written in C# (tests/editor/ProbePlugin.cs). A game runs without them:
+    /// nothing makes the plugin, and the editor's interface is not there. (Whether Godot
+    /// knows the classes at all differs: an exported game does not, the editor's own
+    /// program does also when it runs the game. So no check asks that.)
+    /// </summary>
+    private void EditorClasses()
+    {
+        Check("editor_classes.no_plugin_in_a_game", !Engine.IsEditorHint() && GetTree().Root.FindChildren("*", "ProbePlugin", true, false).Count == 0);
+        string message = "";
+        try
+        {
+            EditorInterface.GetEditorScale();
+        }
+        catch (InvalidOperationException exception)
+        {
+            message = exception.Message;
+        }
+        Check("editor_classes.singleton_use_throws", message == "Godot has no singleton named EditorInterface now.", message);
     }
 
     private void Hierarchy()

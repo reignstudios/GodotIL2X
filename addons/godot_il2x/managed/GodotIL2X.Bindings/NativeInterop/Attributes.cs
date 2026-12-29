@@ -213,3 +213,16 @@ namespace Godot
     {
     }
 }
+
+namespace Godot.NativeInterop
+{
+    /// <summary>
+    /// On a class of the engine that exists only inside the editor, such as EditorPlugin.
+    /// Written by the bindings generator. A C# class that derives from one is registered
+    /// with Godot only in the editor.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Class, Inherited = false)]
+    public sealed class EditorClassAttribute : Attribute
+    {
+    }
+}

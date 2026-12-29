@@ -61,9 +61,16 @@ func _process(_delta: float) -> bool:
 			var lines := _scene_dock_lines()
 			if lines.size() == 2 or _frames > FRAME_LIMIT:
 				_opened_scene(lines)
-				EditorInterface.open_scene_from_path(CAR)
+				_plugin()
 				_next()
 		2:
+			# The inspector shows the node that was chosen a little later.
+			var notes := EditorInterface.get_base_control().find_children("CSharpInspectorNote", "Label", true, false)
+			if notes.size() > 0 or _frames > FRAME_LIMIT:
+				_inspector_plugin(notes)
+				EditorInterface.open_scene_from_path(CAR)
+				_next()
+		3:
 			var edited := EditorInterface.get_edited_scene_root()
 			if (edited != null and edited.scene_file_path == CAR) or _frames > FRAME_LIMIT:
 				_car(edited)
@@ -174,6 +181,36 @@ func _opened_scene(lines: Dictionary) -> void:
 	var plain_icon: Texture2D = lines.get("Plain")
 	_check("scene.icon_of_the_class", tool_icon != null and tool_icon.resource_path == ICON, "" if tool_icon == null else tool_icon.resource_path)
 	_check("scene.no_icon_is_the_one_of_the_base_class", plain_icon != null and plain_icon == EditorInterface.get_base_control().get_theme_icon("Node", "EditorIcons"))
+
+
+## The plugin written in C# (tests/editor/ProbePlugin.cs): the editor has made one by itself.
+func _plugin() -> void:
+	_check("plugin.editor_classes_are_known", ClassDB.class_exists("ProbePlugin") and ClassDB.is_parent_class("ProbePlugin", "EditorPlugin")
+		and ClassDB.is_parent_class("ProbeInspectorPlugin", "EditorInspectorPlugin"))
+	var plugins := root.find_children("*", "ProbePlugin", true, false)
+	_check("plugin.added_by_itself", plugins.size() == 1 and plugins[0].is_inside_tree(), str(plugins.size()))
+	if plugins.size() != 1:
+		return
+	var plugin: Node = plugins[0]
+	_check("plugin.enter_tree_ran", plugin.get("entered") == 1, str(plugin.get("entered")))
+	_check("plugin.uses_the_editors_interface", plugin.call("editor_answers") == true)
+	# The entry it added to the menu Project > Tools, chosen as a click chooses it.
+	var chosen := 0
+	for menu: PopupMenu in EditorInterface.get_base_control().find_children("*", "PopupMenu", true, false):
+		for i in menu.item_count:
+			if menu.get_item_text(i) == "GodotIL2X: count (a C# plugin)":
+				chosen += 1
+				menu.index_pressed.emit(i)
+	_check("plugin.menu_entry", chosen == 1 and plugin.get("menu_runs") == 1, "%d %s" % [chosen, plugin.get("menu_runs")])
+	# Its inspector plugin is asked when a node is chosen.
+	var edited := EditorInterface.get_edited_scene_root()
+	if edited != null and edited.has_node("WithTool"):
+		EditorInterface.inspect_object(edited.get_node("WithTool"))
+
+
+func _inspector_plugin(notes: Array) -> void:
+	_check("plugin.inspector_plugin_adds_a_control", notes.size() == 1 and notes[0].text == "Speed 5: says an inspector plugin written in C#",
+		"" if notes.is_empty() else notes[0].text)
 
 
 ## The car of the main scene, opened in the editor: the settings the inspector shows.

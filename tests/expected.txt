@@ -931,6 +931,8 @@ PASS classes.scene.ready_in_the_tree
 PASS classes.scene.second_instance_is_another_object
 PASS classes.resource.binary_file
 PASS classes.resource.file_removed
+PASS classes.editor_classes.no_plugin_in_a_game
+PASS classes.editor_classes.singleton_use_throws
 PASS math.Mathf.Tau
 PASS math.Mathf.Pi
 PASS math.Mathf.E
@@ -3041,4 +3043,4 @@ PASS menu.escape_closes
 PASS menu.tab_opens
 PASS menu.tab_closes
 PASS menu.viewer.shows_the_results
-SELFTEST passed=3042 failed=0
+SELFTEST passed=3044 failed=0

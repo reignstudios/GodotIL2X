@@ -182,7 +182,6 @@ internal sealed class Generator
     public int MethodCount { get; private set; }
     public int SignalCount { get; private set; }
     public int SkippedCount => _skipped.Count;
-    private int _editorClassesLeftOut;
 
     /// <summary>The C# name of a class. A singleton's class is "EngineInstance": "Engine" is the static class that stands for the one instance.</summary>
     private string Cs(string className)
@@ -259,12 +258,6 @@ internal sealed class Generator
         IEnumerable<string> roots = wanted == null ? (IEnumerable<string>)_classes.Keys : wanted.Concat(s_alwaysWritten);
         foreach (string root in roots)
         {
-            if (wanted == null && _classes[root].GetProperty("api_type").GetString() == "editor")
-            {
-                // Classes of the editor do not exist in an exported game. They are written only when named.
-                _editorClassesLeftOut++;
-                continue;
-            }
             if (!_classes.ContainsKey(root))
             {
                 throw new InvalidOperationException("extension_api.json has no class named " + root + ".");
@@ -537,9 +530,10 @@ internal sealed class Generator
         report.AppendLine(_order.Count.ToString(CultureInfo.InvariantCulture) + " classes, " + MethodCount.ToString(CultureInfo.InvariantCulture) + " methods and functions and "
             + SignalCount.ToString(CultureInfo.InvariantCulture) + " signals were written. "
             + _skipped.Count.ToString(CultureInfo.InvariantCulture) + " members were left out.");
-        if (_editorClassesLeftOut > 0)
+        int editorClasses = _order.Count(IsEditorClass);
+        if (editorClasses > 0)
         {
-            report.AppendLine(_editorClassesLeftOut.ToString(CultureInfo.InvariantCulture) + " classes of the editor were left out as a whole: they do not exist in an exported game. They are not counted below.");
+            report.AppendLine(editorClasses.ToString(CultureInfo.InvariantCulture) + " of the classes are classes of the editor: they exist only there, and are registered only there.");
         }
         report.AppendLine();
         report.AppendLine("By reason:");
@@ -1182,6 +1176,11 @@ internal sealed class Generator
         text.AppendLine("namespace Godot");
         text.AppendLine("{");
         text.AppendLine("    [GodotClassName(\"" + className + "\")]");
+        if (IsEditorClass(className))
+        {
+            // The class exists only inside the editor. The source generator registers a C# class below it only there.
+            text.AppendLine("    [EditorClass]");
+        }
         text.AppendLine("    public unsafe partial class " + csharp + (isObject ? "" : " : " + Cs(baseName!)));
         text.AppendLine("    {");
 
@@ -2214,6 +2213,19 @@ internal sealed class Generator
 
     // ---- Registration ----
 
+    private bool IsEditorClass(string className)
+    {
+        return _classes[className].GetProperty("api_type").GetString() == "editor";
+    }
+
+    private void WriteRegistrationLine(StringBuilder text, string className)
+    {
+        string csharp = Cs(className);
+        string? baseName = BaseOf(className);
+        text.AppendLine("            global::Godot." + csharp + ".s_classInfo = ClassRegistrar.RegisterEngineClass(\"" + className + "\", " +
+            (baseName == null ? "null" : "global::Godot." + Cs(baseName) + ".s_classInfo") + ", global::Godot." + csharp + ".GodotAdopt, typeof(global::Godot." + csharp + "));");
+    }
+
     private string WriteRegistration()
     {
         var text = new StringBuilder();
@@ -2229,10 +2241,22 @@ internal sealed class Generator
         text.AppendLine("        {");
         foreach (string className in _order)
         {
-            string csharp = Cs(className);
-            string? baseName = BaseOf(className);
-            text.AppendLine("            global::Godot." + csharp + ".s_classInfo = ClassRegistrar.RegisterEngineClass(\"" + className + "\", " +
-                (baseName == null ? "null" : "global::Godot." + Cs(baseName) + ".s_classInfo") + ", global::Godot." + csharp + ".GodotAdopt, typeof(global::Godot." + csharp + "));");
+            if (!IsEditorClass(className))
+            {
+                WriteRegistrationLine(text, className);
+            }
+        }
+        text.AppendLine("        }");
+        text.AppendLine();
+        text.AppendLine("        /// <summary>Lists the classes of the editor, which exist only there. Called once when the editor starts.</summary>");
+        text.AppendLine("        public static void RegisterEditor()");
+        text.AppendLine("        {");
+        foreach (string className in _order)
+        {
+            if (IsEditorClass(className))
+            {
+                WriteRegistrationLine(text, className);
+            }
         }
         text.AppendLine("        }");
         text.AppendLine();

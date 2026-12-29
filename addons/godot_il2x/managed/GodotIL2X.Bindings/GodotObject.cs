@@ -93,7 +93,7 @@ public unsafe partial class GodotObject : IDisposable
         ClassInfo? info = GetGodotClassInfo();
         if (info == null)
         {
-            throw new InvalidOperationException("Godot objects can be created only after Godot has initialized the extension.");
+            throw new InvalidOperationException("Godot does not know the class " + GetType().Name + " now: objects can be created only after Godot has initialized the extension, and a class of the editor only in the editor.");
         }
 
         nint engineName = info.EngineClass.NativeName;

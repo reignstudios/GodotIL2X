@@ -535,6 +535,61 @@ public static unsafe class ClassRegistrar
         Marshalling.DestroyStringName(signalName);
     }
 
+    /// <summary>The number of C# classes that were registered before the classes of the editor.</summary>
+    private static int s_firstEditorClass = -1;
+    private static readonly List<nint> s_editorPlugins = new List<nint>();
+
+    /// <summary>The C# classes that are registered from now on derive from classes of the editor.</summary>
+    internal static void BeginEditorClasses()
+    {
+        s_firstEditorClass = s_extensionClasses.Count;
+    }
+
+    /// <summary>
+    /// Gives the editor a C# class that derives from EditorPlugin as a plugin: the editor makes
+    /// one instance of it when it starts, as it does for a plugin that is switched on.
+    /// Called by generated code.
+    /// </summary>
+    public static void AddEditorPlugin(string className)
+    {
+        nint nativeName = Marshalling.NewStringName(className);
+        Native.EditorAddPlugin(&nativeName);
+        s_editorPlugins.Add(nativeName);
+    }
+
+    /// <summary>
+    /// Takes the plugins out of the editor and the C# classes that derive from classes of the
+    /// editor out of Godot, before the editor takes its own classes away.
+    /// </summary>
+    internal static void ShutdownEditor()
+    {
+        for (int i = s_editorPlugins.Count - 1; i >= 0; i--)
+        {
+            nint nativeName = s_editorPlugins[i];
+            Native.EditorRemovePlugin(&nativeName);
+            Marshalling.DestroyStringName(nativeName);
+        }
+        s_editorPlugins.Clear();
+        if (s_firstEditorClass < 0)
+        {
+            return;
+        }
+        for (int i = s_extensionClasses.Count - 1; i >= s_firstEditorClass; i--)
+        {
+            ClassInfo info = s_extensionClasses[i];
+            nint nativeName = info.NativeName;
+            Native.ClassdbUnregisterExtensionClass(Native.Library, &nativeName);
+            for (int n = 0; n < info.OwnedNames!.Count; n++)
+            {
+                Marshalling.DestroyStringName(info.OwnedNames[n]);
+            }
+            Marshalling.DestroyStringName(info.NativeName);
+            s_byName.Remove(info.Name);
+            s_extensionClasses.RemoveAt(i);
+        }
+        s_firstEditorClass = -1;
+    }
+
     /// <summary>Takes the C# node classes out of Godot again, derived classes first.</summary>
     internal static void Shutdown()
     {

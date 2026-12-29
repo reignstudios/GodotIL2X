@@ -16,6 +16,12 @@ PASS editor.scene.plain_class_does_not_run
 PASS editor.scene.plain_class_keeps_its_values
 PASS editor.scene.icon_of_the_class
 PASS editor.scene.no_icon_is_the_one_of_the_base_class
+PASS editor.plugin.editor_classes_are_known
+PASS editor.plugin.added_by_itself
+PASS editor.plugin.enter_tree_ran
+PASS editor.plugin.uses_the_editors_interface
+PASS editor.plugin.menu_entry
+PASS editor.plugin.inspector_plugin_adds_a_control
 PASS editor.car.opens
 PASS editor.car.settings_as_the_inspector_lists_them
 PASS editor.car.default_values
@@ -24,4 +30,4 @@ PASS editor.car.tuning_kit_loads_in_the_editor
 PASS editor.car.keeps_what_is_set
 PASS editor.car.scene_stores_what_differs
 PASS editor.car.scene_gives_it_back
-EDITORTEST passed=26 failed=0
+EDITORTEST passed=32 failed=0

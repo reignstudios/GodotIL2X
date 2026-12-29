@@ -82,6 +82,11 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         "The class '{0}' cannot be registered: {1}. Inside Godot a class has its name without the namespace, and the name must be unique.",
         "GodotIL2X", DiagnosticSeverity.Error, true);
 
+    private static readonly DiagnosticDescriptor s_editorClassWithoutTool = new DiagnosticDescriptor(
+        "GIL2X012", "Class of the editor without [Tool]",
+        "The class '{0}' derives from a class of the editor and needs [Tool]: without it the editor runs none of its code",
+        "GodotIL2X", DiagnosticSeverity.Error, true);
+
     private const string SignalSuffix = "EventHandler";
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
@@ -182,14 +187,36 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         text.AppendLine("        [global::System.Runtime.InteropServices.UnmanagedCallersOnly(EntryPoint = \"godot_il2x_init\", CallConvs = new[] { typeof(global::System.Runtime.CompilerServices.CallConvCdecl) })]");
         text.AppendLine("        private static byte Init(void* getProcAddress, void* library, void* initialization)");
         text.AppendLine("        {");
-        text.AppendLine("            return global::Godot.NativeInterop.ExtensionMain.Init(getProcAddress, library, initialization, RegisterClasses);");
+        text.AppendLine("            return global::Godot.NativeInterop.ExtensionMain.Init(getProcAddress, library, initialization, RegisterClasses, RegisterEditorClasses);");
         text.AppendLine("        }");
         text.AppendLine();
         text.AppendLine("        private static void RegisterClasses()");
         text.AppendLine("        {");
         foreach (ClassResult result in registered)
         {
-            text.Append("            ").AppendLine(result.RegisterCall);
+            if (!result.IsEditor)
+            {
+                text.Append("            ").AppendLine(result.RegisterCall);
+            }
+        }
+        text.AppendLine("        }");
+        text.AppendLine();
+        text.AppendLine("        // The classes that derive from classes of the editor. Godot calls this only in the editor.");
+        text.AppendLine("        private static void RegisterEditorClasses()");
+        text.AppendLine("        {");
+        foreach (ClassResult result in registered)
+        {
+            if (result.IsEditor)
+            {
+                text.Append("            ").AppendLine(result.RegisterCall);
+            }
+        }
+        foreach (ClassResult result in registered)
+        {
+            if (result.IsEditor && result.IsPlugin)
+            {
+                text.AppendLine("            global::Godot.NativeInterop.ClassRegistrar.AddEditorPlugin(\"" + result.Name + "\");");
+            }
         }
         text.AppendLine("        }");
         text.AppendLine("    }");
@@ -294,9 +321,32 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         List<ExportedConstant> constants = FindConstants(type, unregisteredBases, diagnostics);
         List<SignalInfo> signals = FindSignals(type, diagnostics);
 
+        bool isEditor = DerivesFromEditorClass(type);
+        if (isEditor && !isTool && !type.IsAbstract)
+        {
+            diagnostics.Add(new DiagnosticInfo(s_editorClassWithoutTool, location, type.Name));
+            return new ClassResult(fullName, type.Name, location, null, null, 0, diagnostics);
+        }
+
         string source = WriteClass(type, baseGodotName, isTool, hidesBaseRegister, virtuals, exports, methods, constants, signals);
         string registerCall = "global::" + fullName + ".GodotRegister();";
-        return new ClassResult(fullName, type.Name, location, source, registerCall, depth, diagnostics);
+        var result = new ClassResult(fullName, type.Name, location, source, registerCall, depth, diagnostics);
+        result.IsEditor = isEditor;
+        result.IsPlugin = isEditor && !type.IsAbstract && DerivesFromEngineClass(type, "EditorPlugin");
+        return result;
+    }
+
+    /// <summary>True for a class below a class of the engine that exists only inside the editor.</summary>
+    private static bool DerivesFromEditorClass(INamedTypeSymbol type)
+    {
+        for (INamedTypeSymbol? ancestor = type.BaseType; ancestor != null; ancestor = ancestor.BaseType)
+        {
+            if (TypeMarshal.IsInBindings(ancestor))
+            {
+                return FindAttribute(ancestor, "Godot.NativeInterop.EditorClassAttribute") != null;
+            }
+        }
+        return false;
     }
 
     private static bool IsPartial(INamedTypeSymbol type)
@@ -1721,12 +1771,16 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         public Location? Location { get; }
         public string? Source { get; }
         public string? RegisterCall { get; set; }
+        /// <summary>True for a class that is registered only in the editor.</summary>
+        public bool IsEditor { get; set; }
+        /// <summary>True for a class the editor gets as a plugin.</summary>
+        public bool IsPlugin { get; set; }
         public int Depth { get; }
         public List<DiagnosticInfo> Diagnostics { get; }
 
         public bool Equals(ClassResult? other)
         {
-            if (other is null || FullName != other.FullName || Source != other.Source || RegisterCall != other.RegisterCall || Depth != other.Depth || Diagnostics.Count != other.Diagnostics.Count)
+            if (other is null || FullName != other.FullName || Source != other.Source || RegisterCall != other.RegisterCall || Depth != other.Depth || IsEditor != other.IsEditor || IsPlugin != other.IsPlugin || Diagnostics.Count != other.Diagnostics.Count)
             {
                 return false;
             }

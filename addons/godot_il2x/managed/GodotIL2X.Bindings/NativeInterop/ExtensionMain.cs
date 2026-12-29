@@ -16,10 +16,13 @@ public static unsafe class ExtensionMain
     // GDExtensionInitializationLevel
     private const int LevelCore = 0;
     private const int LevelScene = 2;
+    /// <summary>The level of the editor's own classes. Godot reaches it only in the editor.</summary>
+    private const int LevelEditor = 3;
 
     private static int s_mainThreadId;
     private static bool s_initialized;
     private static Action? s_registerGameClasses;
+    private static Action? s_registerEditorClasses;
     private static GDExtensionMainLoopCallbacks* s_mainLoopCallbacks;
 
     /// <summary>
@@ -35,7 +38,7 @@ public static unsafe class ExtensionMain
     /// is generated code that registers the game's node classes, base classes first.
     /// Returns 1 on success, 0 on failure.
     /// </summary>
-    public static byte Init(void* getProcAddress, void* library, void* initialization, Action registerGameClasses)
+    public static byte Init(void* getProcAddress, void* library, void* initialization, Action registerGameClasses, Action registerEditorClasses)
     {
         try
         {
@@ -50,6 +53,7 @@ public static unsafe class ExtensionMain
         {
             s_mainThreadId = System.Environment.CurrentManagedThreadId;
             s_registerGameClasses = registerGameClasses;
+            s_registerEditorClasses = registerEditorClasses;
             s_initialized = true;
             Marshalling.Init();
             PackedArrays.Init();
@@ -113,6 +117,13 @@ public static unsafe class ExtensionMain
                 EngineClasses.Register();
                 s_registerGameClasses!();
             }
+            else if (level == LevelEditor)
+            {
+                // Only in the editor: its classes, and the C# classes that derive from them.
+                EngineClasses.RegisterEditor();
+                ClassRegistrar.BeginEditorClasses();
+                s_registerEditorClasses!();
+            }
         }
         catch (Exception exception)
         {
@@ -125,7 +136,11 @@ public static unsafe class ExtensionMain
     {
         try
         {
-            if (level == LevelScene)
+            if (level == LevelEditor)
+            {
+                ClassRegistrar.ShutdownEditor();
+            }
+            else if (level == LevelScene)
             {
                 ReleaseQueue.Close();
                 NativeVariantOwner.ReleaseAll();
