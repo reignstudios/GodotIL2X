@@ -852,6 +852,38 @@ PASS virtuals.physics.integrate_forces
 PASS virtuals.control.draw
 PASS virtuals.control.gui_input
 PASS virtuals.node.exit_tree
+PASS pointers.audio.stream_virtuals
+PASS pointers.audio.csharp_fills_the_engines_buffer
+PASS pointers.audio.goes_on_where_it_was
+PASS pointers.audio.from_a_script
+PASS pointers.stream.put
+PASS pointers.stream.get
+PASS pointers.stream.get_data
+PASS pointers.stream.error_from_csharp
+PASS pointers.stream.large_block
+PASS pointers.stream.from_a_script
+PASS pointers.packets.none_yet
+PASS pointers.packets.put
+PASS pointers.packets.engine_reads_csharp_memory
+PASS pointers.packets.variant
+PASS pointers.packets.from_a_script
+PASS pointers.ray.struct_filled_by_csharp
+PASS pointers.ray.object_in_the_struct
+PASS pointers.ray.miss
+PASS pointers.ray.from_a_script
+PASS pointers.structs.sizes
+PASS pointers.structs.array_inside
+PASS pointers.structs.array_by_index
+PASS pointers.structs.enum_field
+PASS pointers.properties.image_data
+PASS pointers.properties.image_data_set
+PASS pointers.properties.sprite_frames_animations
+PASS pointers.properties.array_of_packed_arrays
+PASS pointers.properties.struct
+PASS pointers.properties.number
+PASS pointers.properties.dictionary
+PASS pointers.names.get_type_keeps_csharps_own
+PASS pointers.names.typeof
 PASS classes.hierarchy.as_godot_sees_it
 PASS classes.hierarchy.facts
 PASS classes.hierarchy.ready_runs_once_through_base_calls
@@ -3009,4 +3041,4 @@ PASS menu.escape_closes
 PASS menu.tab_opens
 PASS menu.tab_closes
 PASS menu.viewer.shows_the_results
-SELFTEST passed=3010 failed=0
+SELFTEST passed=3042 failed=0

@@ -35,6 +35,8 @@ internal enum MarshalKind
     Signal,
     /// <summary>Godot.Variant: any value. Godot passes the address of its Variant.</summary>
     Variant,
+    /// <summary>A pointer to memory of the engine, in a virtual method of the engine only. Godot passes the pointer.</summary>
+    Pointer,
 }
 
 /// <summary>
@@ -62,7 +64,11 @@ internal readonly struct TypeMarshal
         Metadata = metadata;
     }
 
-    public bool IsSupported => Kind != MarshalKind.Unsupported;
+    /// <summary>True for a type Godot has a value for: what a property, a method or a signal of a C# class can use.</summary>
+    public bool IsSupported => Kind != MarshalKind.Unsupported && Kind != MarshalKind.Pointer;
+
+    /// <summary>True for a type a virtual method of the engine can have: a value of Godot or a pointer.</summary>
+    public bool IsSupportedInVirtual => Kind != MarshalKind.Unsupported;
 
     /// <summary>True for Array&lt;T&gt; and Dictionary&lt;TKey, TValue&gt;, which wrap the collection Godot passes.</summary>
     public bool IsGenericCollection => (Kind == MarshalKind.Array || Kind == MarshalKind.Dictionary) && TypeName.IndexOf('<') >= 0;
@@ -89,6 +95,11 @@ internal readonly struct TypeMarshal
         if (type.TypeKind == TypeKind.Enum)
         {
             return new TypeMarshal(MarshalKind.Enum, name, 2, 0);
+        }
+
+        if (type is IPointerTypeSymbol)
+        {
+            return new TypeMarshal(MarshalKind.Pointer, name, 2, 0);
         }
 
         if (type is IArrayTypeSymbol array && array.Rank == 1)
@@ -238,6 +249,7 @@ internal readonly struct TypeMarshal
             case MarshalKind.Callable: return Helper + ".ReadCallable(" + address + ")";
             case MarshalKind.Signal: return Helper + ".ReadSignal(" + address + ")";
             case MarshalKind.Variant: return Helper + ".ReadVariant(" + address + ")";
+            case MarshalKind.Pointer: return "(" + TypeName + ")(*(void**)" + address + ")";
             default: return "default";
         }
     }
@@ -266,6 +278,7 @@ internal readonly struct TypeMarshal
             case MarshalKind.Callable: return Helper + ".WriteCallable(" + address + ", " + value + ");";
             case MarshalKind.Signal: return Helper + ".WriteSignal(" + address + ", " + value + ");";
             case MarshalKind.Variant: return Helper + ".WriteVariant(" + address + ", " + value + ");";
+            case MarshalKind.Pointer: return "*(void**)" + address + " = (void*)(" + value + ");";
             default: return ";";
         }
     }

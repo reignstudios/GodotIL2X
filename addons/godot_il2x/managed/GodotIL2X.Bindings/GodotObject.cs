@@ -195,6 +195,12 @@ public unsafe partial class GodotObject : IDisposable
         }
     }
 
+    /// <summary>
+    /// The address of the Godot object, for a struct of the engine that holds one (the field
+    /// "Collider" of a ray result). Throws when the object was freed.
+    /// </summary>
+    public nint NativeInstance => (nint)NativePtr;
+
     /// <summary>The address to pass for an object argument: null stays null.</summary>
     internal static void* GetPtr(GodotObject? instance) => instance == null ? null : instance.NativePtr;
 

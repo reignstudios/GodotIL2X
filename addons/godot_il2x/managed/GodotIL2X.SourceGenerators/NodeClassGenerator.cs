@@ -393,7 +393,7 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
                 foreach (IParameterSymbol parameter in root.Parameters)
                 {
                     TypeMarshal marshal = TypeMarshal.For(parameter.Type);
-                    if (!marshal.IsSupported || parameter.RefKind != RefKind.None)
+                    if (!marshal.IsSupportedInVirtual || parameter.RefKind != RefKind.None)
                     {
                         unsupported = parameter.Type.ToDisplayString();
                     }
@@ -403,7 +403,7 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
                 if (!root.ReturnsVoid)
                 {
                     TypeMarshal marshal = TypeMarshal.For(root.ReturnType);
-                    if (!marshal.IsSupported)
+                    if (!marshal.IsSupportedInVirtual)
                     {
                         unsupported = root.ReturnType.ToDisplayString();
                     }
