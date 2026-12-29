@@ -35,6 +35,9 @@ char *gdil2x_platform_read_text_file(const pchar *p_path);
 /* Value of an environment variable as UTF-8. False when it is not set or empty. */
 bool gdil2x_platform_getenv(const char *p_name, char *r_value, size_t p_capacity);
 
+/* Gives an environment variable of this process a value, unless it has one already. */
+void gdil2x_platform_setenv_default(const char *p_name, const char *p_value);
+
 bool gdil2x_platform_path_from_utf8(const char *p_utf8, pchar *r_path, size_t p_capacity);
 bool gdil2x_platform_path_to_utf8(const pchar *p_path, char *r_utf8, size_t p_capacity);
 

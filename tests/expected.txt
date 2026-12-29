@@ -689,6 +689,13 @@ PASS callables.vararg.call
 PASS callables.vararg.call_group
 PASS callables.vararg.rpc
 PASS callables.vararg.call_two_arguments
+PASS callables.vararg.array_and_span
+PASS callables.vararg.callable_array_and_span
+PASS callables.vararg.global_function
+PASS callables.names.same_text_same_object
+PASS callables.names.same_path_same_object
+PASS callables.names.from_godot
+PASS callables.names.text_after_dispose
 PASS callables.exported.set_and_called_by_gdscript
 PASS callables.exported.read_by_gdscript
 PASS callables.collection_of_callables
@@ -3079,4 +3086,4 @@ PASS menu.escape_closes
 PASS menu.tab_opens
 PASS menu.tab_closes
 PASS menu.viewer.shows_the_results
-SELFTEST passed=3080 failed=0
+SELFTEST passed=3087 failed=0

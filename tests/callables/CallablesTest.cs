@@ -253,6 +253,34 @@ public partial class CallablesTest : TestCase
         var counted = new RefCounted();
         counted.Call("set_meta", "key", 5);
         Check("vararg.call_two_arguments", counted.GetMeta("key").AsInt32() == 5);
+
+        // The arguments one by one, as an array, as a span, and none: the same call.
+        var asArray = new Variant[] { 3, 4 };
+        ReadOnlySpan<Variant> asSpan = asArray;
+        Variant[]? noArray = null;
+        Check("vararg.array_and_span", _helper.Call("add", asArray).AsInt32() == 7 && _helper.Call("add", asSpan).AsInt32() == 7
+            && _helper.Call("make_null", noArray!).VariantType == Variant.Type.Callable);
+        Callable add = Callable.From<int, int, int>((a, b) => a + b);
+        Check("vararg.callable_array_and_span", add.Call(1, 2).AsInt32() == 3 && add.Call(asArray).AsInt32() == 7 && add.Call(asSpan).AsInt32() == 7);
+        Check("vararg.global_function", GD.Str("a", 1, 2.5f) == "a12.5" && GD.Str(new Variant[] { "b", 2 }) == "b2" && Mathf.Max(1, 5) == 5);
+
+        // A text where a name or a path is expected: the same text gives the same object, and Dispose leaves it usable.
+        StringName first = "callables_shared_name";
+        StringName second = "callables_shared_name";
+        first.Dispose();
+        counted.SetMeta(second, 8);
+        Check("names.same_text_same_object", ReferenceEquals(first, second) && counted.GetMeta("callables_shared_name").AsInt32() == 8);
+        NodePath path = "Helper";
+        NodePath again = "Helper";
+        path.Dispose();
+        Check("names.same_path_same_object", ReferenceEquals(path, again) && ReferenceEquals(GetNode(again), _helper));
+        // A name that comes from Godot is compared without its text, and gives its text when asked.
+        StringName fromGodot = _helper.Name;
+        var made = new StringName("Helper");
+        Check("names.from_godot", fromGodot == "Helper" && fromGodot == made && fromGodot != "Other" && !fromGodot.IsEmpty
+            && fromGodot.GetHashCode() == made.GetHashCode() && (string)fromGodot == "Helper" && fromGodot.Equals(made));
+        fromGodot.Dispose();
+        Check("names.text_after_dispose", fromGodot.ToString() == "Helper" && fromGodot == made && new StringName("") == new StringName() && new StringName().IsEmpty);
     }
 
     private void Exported()

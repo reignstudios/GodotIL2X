@@ -16,20 +16,20 @@ public readonly unsafe ref struct CallableArgs
 {
     // Either Godot's Variants, by their addresses, or C# ones.
     private readonly void** _native;
-    private readonly Variant[]? _managed;
+    private readonly ReadOnlySpan<Variant> _managed;
 
     internal CallableArgs(void** native, int count)
     {
         _native = native;
-        _managed = null;
+        _managed = default;
         Count = count;
     }
 
-    internal CallableArgs(Variant[]? managed)
+    internal CallableArgs(ReadOnlySpan<Variant> managed)
     {
         _native = null;
         _managed = managed;
-        Count = managed == null ? 0 : managed.Length;
+        Count = managed.Length;
     }
 
     public int Count { get; }
@@ -42,7 +42,7 @@ public readonly unsafe ref struct CallableArgs
             {
                 throw new ArgumentOutOfRangeException(nameof(index));
             }
-            return _managed != null ? _managed[index] : Variant.FromNative(_native[index]);
+            return _native == null ? _managed[index] : Variant.FromNative(_native[index]);
         }
     }
 }
@@ -247,11 +247,14 @@ public readonly unsafe partial struct Callable : IEquatable<Callable>
     /// arguments, or an exception inside it, throws here. A failed call of anything else
     /// is reported in Godot's error output and gives no value.
     /// </summary>
-    public Variant Call(params Variant[] args)
+    public Variant Call(params Variant[] args) => Call(new ReadOnlySpan<Variant>(args));
+
+    /// <summary>The same; arguments given one by one are not put into an array.</summary>
+    public Variant Call(params ReadOnlySpan<Variant> args)
     {
         if (_delegate != null)
         {
-            int count = args == null ? 0 : args.Length;
+            int count = args.Length;
             if (_argumentCount >= 0 && count != _argumentCount)
             {
                 throw new ArgumentException("The callable takes " + _argumentCount.ToString() + " arguments and was called with " + count.ToString() + ".");
@@ -260,7 +263,7 @@ public readonly unsafe partial struct Callable : IEquatable<Callable>
         }
         if (_target != null)
         {
-            return _target.Call(_method!, args ?? System.Array.Empty<Variant>());
+            return _target.Call(_method!, args);
         }
         if (_native == null)
         {
@@ -270,7 +273,10 @@ public readonly unsafe partial struct Callable : IEquatable<Callable>
     }
 
     /// <summary>Calls it when Godot is idle, at the end of the frame. An exception inside a C# delegate is reported in Godot's error output.</summary>
-    public void CallDeferred(params Variant[] args)
+    public void CallDeferred(params Variant[] args) => CallDeferred(new ReadOnlySpan<Variant>(args));
+
+    /// <summary>The same; arguments given one by one are not put into an array.</summary>
+    public void CallDeferred(params ReadOnlySpan<Variant> args)
     {
         CallNative(s_callDeferred ??= new StringName("call_deferred"), args);
     }
@@ -292,7 +298,7 @@ public readonly unsafe partial struct Callable : IEquatable<Callable>
         return Variant.TakeNative(&result);
     }
 
-    private Variant CallNative(StringName method, Variant[]? args)
+    private Variant CallNative(StringName method, ReadOnlySpan<Variant> args)
     {
         NativeCallable self;
         ToNative(&self);

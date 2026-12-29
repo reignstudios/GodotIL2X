@@ -13,6 +13,11 @@ script tests/editor/editor_test.gd, which checks what the editor does with the C
 classes (a class without [Tool] runs no code there). Its lines start with PASS,
 FAIL or EDITORTEST and are compared with tests/editor/expected.txt.
 
+With -Stress it runs the long run instead (tests/stress/stress.tscn): thousands of
+nodes and resources made and freed over 3000 frames, with forced collections. It
+prints what it counted, and fails when a check of the scene fails or when Godot
+reports at the end that something was left behind.
+
 .EXAMPLE
 tests/run.ps1 -Godot <godot console executable> -Runtime il2x
 
@@ -21,6 +26,9 @@ tests/run.ps1 -Exe export/il2x/GodotIL2X.exe
 
 .EXAMPLE
 tests/run.ps1 -Godot <godot console executable> -Editor
+
+.EXAMPLE
+tests/run.ps1 -Exe export/il2x/GodotIL2X.exe -Stress
 #>
 param(
     # The Godot console executable, to run the project. Default: the environment variable GODOT.
@@ -31,6 +39,8 @@ param(
     [string]$Runtime,
     # Runs the editor test (tests/editor/editor_test.gd in Godot's editor) instead of the self-test. Not with -Exe.
     [switch]$Editor,
+    # Runs the long run (tests/stress/stress.tscn) instead of the self-test.
+    [switch]$Stress,
     # Writes the lines of this run to the file of expected lines instead of comparing. Look at the diff before committing.
     [switch]$Update
 )
@@ -64,6 +74,46 @@ if ($Editor) {
 $previousRuntime = $env:GODOT_IL2X_RUNTIME
 if ($Runtime) {
     $env:GODOT_IL2X_RUNTIME = $Runtime
+}
+
+if ($Stress) {
+    if ($Editor) {
+        throw '-Stress and -Editor are two different runs.'
+    }
+    # The scene is the one argument; --verbose makes Godot name what is left at the end.
+    # The scene ends itself after 3000 frames; --quit-after ends a run in which it could not start.
+    if ($Exe) {
+        $arguments = @('--headless', '--verbose', '--quit-after', '6000', 'res://tests/stress/stress.tscn')
+    } else {
+        $arguments = @('--headless', '--verbose', '--quit-after', '6000', '--path', $projectDir, 'res://tests/stress/stress.tscn')
+    }
+    try {
+        # With the error output, where Godot reports what was left behind.
+        $ErrorActionPreference = 'Continue'
+        $output = @(& $program @arguments 2>&1 | ForEach-Object { "$_" })
+        $exitCode = $LASTEXITCODE
+    } finally {
+        $ErrorActionPreference = 'Stop'
+        $env:GODOT_IL2X_RUNTIME = $previousRuntime
+    }
+    $output | Where-Object { $_ -like 'GodotIL2X:*' } | Select-Object -First 1 | Write-Host
+    $output | Where-Object { $_ -match '^(STRESS |PASS |FAIL )' } | Write-Host
+    $left = @($output | Where-Object { $_ -match 'leaked at exit|still in use at exit|Leaked instance|RID allocations? of type|were leaked' })
+    $failed = @($output | Where-Object { $_ -like 'FAIL *' })
+    $summary = $output | Where-Object { $_ -match '^STRESS passed=' } | Select-Object -Last 1
+    $ok = $exitCode -eq 0 -and $failed.Count -eq 0 -and $left.Count -eq 0 -and $summary
+    foreach ($line in $left) {
+        Write-Host "Left behind: $line"
+    }
+    if ($exitCode -ne 0) {
+        Write-Host "The exit code is $exitCode, not 0."
+    }
+    if ($ok) {
+        Write-Host 'STRESS OK: every check passed, and Godot reports nothing left behind.'
+        exit 0
+    }
+    Write-Host 'STRESS FAILED'
+    exit 1
 }
 try {
     # The error output (Godot's errors, the deliberate exception of one test) goes to the console as it is.

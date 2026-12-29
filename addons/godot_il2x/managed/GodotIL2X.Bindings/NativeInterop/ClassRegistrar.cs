@@ -398,6 +398,15 @@ public static unsafe class ClassRegistrar
         signature.ReturnType = hasReturn ? returns.Type : 0;
         signature.IsStatic = (flags & MethodFlagStatic) != 0;
         signature.Defaults = defaults;
+        signature.FromVariant = new nint[count];
+        signature.Destructors = new nint[count];
+        signature.Plain = new bool[count];
+        if (hasReturn && returns.Type != 0)
+        {
+            signature.ToVariant = (nint)Marshalling.VariantFromType(returns.Type);
+            signature.ReturnDestructor = returns.Type == Marshalling.TypeObject ? 0 : Marshalling.Destructor(returns.Type);
+            signature.ReturnPlain = returns.Type != Marshalling.TypeObject && signature.ReturnDestructor == 0;
+        }
         SetSignature(classInfo, index, signature);
 
         nint className = classInfo.NativeName;
@@ -407,7 +416,14 @@ public static unsafe class ClassRegistrar
         int* metadata = stackalloc int[count + 1];
         for (int i = 0; i < count; i++)
         {
-            signature.ArgumentTypes[i] = arguments[i].Type;
+            int argumentType = arguments[i].Type;
+            signature.ArgumentTypes[i] = argumentType;
+            if (argumentType != 0)
+            {
+                signature.FromVariant[i] = (nint)Marshalling.VariantToType(argumentType);
+                signature.Destructors[i] = argumentType == Marshalling.TypeObject ? 0 : Marshalling.Destructor(argumentType);
+                signature.Plain[i] = argumentType != Marshalling.TypeObject && signature.Destructors[i] == 0;
+            }
             FillInfo(&infos[i], &strings[i * 3], arguments[i]);
             metadata[i] = arguments[i].Metadata;
         }
@@ -946,27 +962,40 @@ public static unsafe class ClassRegistrar
 
     /// <summary>
     /// A registered method, called with Variants (from GDScript, the inspector,
-    /// a scene file). The Variants are turned into typed values and the same
-    /// typed dispatch as for a ptrcall does the work. Arguments the caller left
-    /// out get their default values here: Godot passes on what it was given.
+    /// a scene file, and every read or write of an exported property). The
+    /// Variants are turned into typed values and the same typed dispatch as for
+    /// a ptrcall does the work. Arguments the caller left out get their default
+    /// values here: Godot passes on what it was given.
+    ///
+    /// Every exported property is read and written this way, so the method looks
+    /// nothing up that the registration could look up, clears no memory it does not
+    /// have to, and has one try block: under IL2X each try block costs as much as
+    /// the rest of a short call.
     /// </summary>
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static void MethodCall(void* methodUserdata, void* instance, void** arguments, long argumentCount, void* result, GDExtensionCallError* error)
     {
+        // What has to be given back, also after an exception.
+        ValueSlot* values = null;
+        NativeVariant* missing = null;
+        nint[]? destructors = null;
+        int processed = 0;
+        int madeDefaults = 0;
         try
         {
             ClassInfo info = Unpack(methodUserdata, out int index);
             MethodSignature signature = info.Methods![index]!;
             int[] types = signature.ArgumentTypes;
-            Variant[] defaults = signature.Defaults;
-            int required = types.Length - defaults.Length;
+            int count = types.Length;
 
-            if (argumentCount > types.Length)
+            if (argumentCount > count)
             {
                 error->Error = CallErrorTooManyArguments;
-                error->Expected = types.Length;
+                error->Expected = count;
                 return;
             }
+            Variant[] defaults = signature.Defaults;
+            int required = count - defaults.Length;
             if (argumentCount < required)
             {
                 error->Error = CallErrorTooFewArguments;
@@ -975,15 +1004,19 @@ public static unsafe class ClassRegistrar
             }
 
             GodotObject target = signature.IsStatic ? null! : InstanceOf(instance);
-            ValueSlot* values = stackalloc ValueSlot[types.Length + 1];
-            void** pointers = stackalloc void*[types.Length + 1];
-            NativeVariant* missing = stackalloc NativeVariant[defaults.Length + 1];
-            int madeDefaults = 0;
-            int processed = 0;
-            bool valid = true;
-            try
+            void** pointers = null;
+            if (count > 0)
             {
-                for (int i = 0; i < types.Length; i++)
+                ValueSlot* stackValues = stackalloc ValueSlot[count];
+                void** stackPointers = stackalloc void*[count];
+                NativeVariant* stackMissing = stackalloc NativeVariant[defaults.Length + 1];
+                values = stackValues;
+                pointers = stackPointers;
+                missing = stackMissing;
+                destructors = signature.Destructors;
+                nint[] fromVariant = signature.FromVariant;
+                bool[] plain = signature.Plain;
+                for (int i = 0; i < count; i++)
                 {
                     void* source;
                     if (i < argumentCount)
@@ -996,83 +1029,99 @@ public static unsafe class ClassRegistrar
                         source = &missing[madeDefaults];
                         madeDefaults++;
                     }
-                    if (types[i] == 0)
+                    int type = types[i];
+                    if (type == 0)
                     {
                         // Any value: the Variant itself.
                         pointers[i] = source;
                         processed++;
                         continue;
                     }
-                    int actual = Native.VariantGetType(source);
-                    if (actual != types[i] && Native.VariantCanConvertStrict(actual, types[i]) == 0)
+                    // Reading the type of a Variant is one read of memory: no word to the collector for it.
+                    int actual = ((delegate* unmanaged[Cdecl, SuppressGCTransition]<void*, int>)Native.VariantGetType)(source);
+                    if (actual != type && Native.VariantCanConvertStrict(actual, type) == 0)
                     {
                         error->Error = CallErrorInvalidArgument;
                         error->Argument = i;
-                        error->Expected = types[i];
-                        valid = false;
-                        break;
+                        error->Expected = type;
+                        MethodCallCleanUp(values, destructors, processed, missing, madeDefaults);
+                        return;
                     }
-                    values[i] = default;
-                    Marshalling.VariantToType(types[i])(&values[i], source);
-                    pointers[i] = &values[i];
-                    processed++;
-                }
-
-                if (valid)
-                {
-                    if (!signature.HasReturn)
+                    if (plain[i])
                     {
-                        info.CallMethod!(target, index, pointers, null);
-                    }
-                    else if (signature.ReturnType == 0)
-                    {
-                        // Any value: written straight into the Variant Godot gave for the result.
-                        info.CallMethod!(target, index, pointers, result);
+                        ((delegate* unmanaged[Cdecl, SuppressGCTransition]<void*, void*, void>)fromVariant[i])(&values[i], source);
                     }
                     else
                     {
-                        ValueSlot returned = default;
-                        try
-                        {
-                            info.CallMethod!(target, index, pointers, &returned);
-                            Marshalling.VariantFromType(signature.ReturnType)(result, &returned);
-                        }
-                        finally
-                        {
-                            if (signature.ReturnType == Marshalling.TypeObject)
-                            {
-                                // The typed result holds a reference of a reference counted object; the Variant took its own.
-                                GodotObject.ReleaseResultReference(*(void**)&returned);
-                            }
-                            else
-                            {
-                                Marshalling.Destroy(signature.ReturnType, &returned);
-                            }
-                        }
+                        ((delegate* unmanaged[Cdecl]<void*, void*, void>)fromVariant[i])(&values[i], source);
                     }
-                    error->Error = CallOk;
+                    pointers[i] = &values[i];
+                    processed++;
                 }
             }
-            finally
+
+            if (!signature.HasReturn)
             {
-                for (int i = 0; i < processed; i++)
+                info.CallMethod!(target, index, pointers, null);
+            }
+            else if (signature.ReturnType == 0)
+            {
+                // Any value: written straight into the Variant Godot gave for the result.
+                info.CallMethod!(target, index, pointers, result);
+            }
+            else
+            {
+                // The method writes the whole value, as its last step: nothing of it has to be cleared first.
+                ValueSlot returned;
+                Unsafe.SkipInit(out returned);
+                info.CallMethod!(target, index, pointers, &returned);
+                if (signature.ReturnPlain)
                 {
-                    if (types[i] != 0 && types[i] != Marshalling.TypeObject)
-                    {
-                        Marshalling.Destroy(types[i], &values[i]);
-                    }
+                    ((delegate* unmanaged[Cdecl, SuppressGCTransition]<void*, void*, void>)signature.ToVariant)(result, &returned);
                 }
-                for (int i = 0; i < madeDefaults; i++)
+                else
                 {
-                    Native.VariantDestroy(&missing[i]);
+                    ((delegate* unmanaged[Cdecl]<void*, void*, void>)signature.ToVariant)(result, &returned);
                 }
+                if (signature.ReturnType == Marshalling.TypeObject)
+                {
+                    // The typed result holds a reference of a reference counted object; the Variant took its own.
+                    GodotObject.ReleaseResultReference(*(void**)&returned);
+                }
+                else if (signature.ReturnDestructor != 0)
+                {
+                    ((delegate* unmanaged[Cdecl]<void*, void>)signature.ReturnDestructor)(&returned);
+                }
+            }
+            error->Error = CallOk;
+            if (count > 0)
+            {
+                MethodCallCleanUp(values, destructors, processed, missing, madeDefaults);
             }
         }
         catch (Exception exception)
         {
+            MethodCallCleanUp(values, destructors, processed, missing, madeDefaults);
             ErrorReporting.Report(exception, "a method of a C# class");
             // The exception is reported; to the caller the method returned nothing.
             error->Error = CallOk;
+        }
+    }
+
+    /// <summary>Destroys the typed arguments and the default values that one call of <see cref="MethodCall"/> made.</summary>
+    private static void MethodCallCleanUp(ValueSlot* values, nint[]? destructors, int processed, NativeVariant* missing, int madeDefaults)
+    {
+        for (int i = 0; i < processed; i++)
+        {
+            nint destructor = destructors![i];
+            if (destructor != 0)
+            {
+                ((delegate* unmanaged[Cdecl]<void*, void>)destructor)(&values[i]);
+            }
+        }
+        for (int i = 0; i < madeDefaults; i++)
+        {
+            Native.VariantDestroy(&missing[i]);
         }
     }
 }

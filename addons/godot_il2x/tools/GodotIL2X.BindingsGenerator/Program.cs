@@ -1408,13 +1408,23 @@ internal sealed class Generator
             }
         }
         string returnType = returns == null ? "void" : returns.CSharp;
+        // A method with any number of arguments is written twice: with "params ReadOnlySpan<Variant>",
+        // which the compiler fills on the stack when the arguments are given one by one, and with
+        // "params Variant[]" for an array, which passes it on.
+        string arraySignature = signature.ToString();
+        var fixedNames = new StringBuilder();
         if (isVararg)
         {
+            foreach (Parameter parameter in parameters)
+            {
+                fixedNames.Append(parameter.Name).Append(", ");
+            }
             if (signature.Length > 0)
             {
                 signature.Append(", ");
             }
-            signature.Append("params Variant[] args");
+            arraySignature = signature + "params Variant[] args";
+            signature.Append("params ReadOnlySpan<Variant> args");
         }
 
         text.AppendLine();
@@ -1450,10 +1460,26 @@ internal sealed class Generator
             _forward.AppendLine("        {");
             _forward.AppendLine("            " + (returns == null ? "" : "return ") + (isStatic ? csharpClass : "Singleton") + "." + csharpName + "(" + names + ");");
             _forward.AppendLine("        }");
+            if (isVararg)
+            {
+                _forward.AppendLine();
+                _forward.AppendLine("        public static " + returnType + " " + csharpName + "(" + arraySignature + ")");
+                _forward.AppendLine("        {");
+                _forward.AppendLine("            " + (returns == null ? "" : "return ") + (isStatic ? csharpClass : "Singleton") + "." + csharpName + "(" + fixedNames + "new ReadOnlySpan<Variant>(args));");
+                _forward.AppendLine("        }");
+            }
         }
 
         string bind = "s_bind_" + godotName;
         long hash = method.GetProperty("hash").GetInt64();
+        if (isVararg)
+        {
+            text.AppendLine("        public " + (isStatic ? "static " : "") + returnType + " " + csharpName + "(" + arraySignature + ")");
+            text.AppendLine("        {");
+            text.AppendLine("            " + (returns == null ? "" : "return ") + csharpName + "(" + fixedNames + "new ReadOnlySpan<Variant>(args));");
+            text.AppendLine("        }");
+            text.AppendLine();
+        }
         text.AppendLine("        private static void* " + bind + ";");
         text.AppendLine();
         text.AppendLine("        public " + (isStatic ? "static " : "") + returnType + " " + csharpName + "(" + signature + ")");
@@ -2106,7 +2132,13 @@ internal sealed class Generator
             }
             if (isVararg)
             {
-                signature.Append("params Variant[] what");
+                // As for a method: the arguments one by one stay on the stack, an array is passed on.
+                text.AppendLine();
+                text.AppendLine("        public static " + (returns == null ? "void" : returns.CSharp) + " " + csharpName + "(" + signature + "params Variant[] what)");
+                text.AppendLine("        {");
+                text.AppendLine("            " + (returns == null ? "" : "return ") + csharpName + "(new ReadOnlySpan<Variant>(what));");
+                text.AppendLine("        }");
+                signature.Append("params ReadOnlySpan<Variant> what");
             }
 
             text.AppendLine();
@@ -2125,7 +2157,7 @@ internal sealed class Generator
             if (isVararg)
             {
                 // Every argument is a Variant.
-                text.AppendLine("            int __count = what == null ? 0 : what.Length;");
+                text.AppendLine("            int __count = what.Length;");
                 text.AppendLine("            NativeVariant* __variants = stackalloc NativeVariant[__count + 1];");
                 text.AppendLine("            void** __arguments = stackalloc void*[__count + 1];");
                 text.AppendLine("            for (int i = 0; i < __count; i++)");

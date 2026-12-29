@@ -89,6 +89,17 @@ bool gdil2x_platform_getenv(const char *p_name, char *r_value, size_t p_capacity
 	return gdil2x_platform_path_to_utf8(value, r_value, p_capacity);
 }
 
+void gdil2x_platform_setenv_default(const char *p_name, const char *p_value) {
+	wchar_t name[128];
+	wchar_t value[128];
+	if (MultiByteToWideChar(CP_UTF8, 0, p_name, -1, name, 128) == 0 || MultiByteToWideChar(CP_UTF8, 0, p_value, -1, value, 128) == 0) {
+		return;
+	}
+	if (GetEnvironmentVariableW(name, NULL, 0) == 0 && GetLastError() == ERROR_ENVVAR_NOT_FOUND) {
+		SetEnvironmentVariableW(name, value);
+	}
+}
+
 bool gdil2x_platform_path_from_utf8(const char *p_utf8, pchar *r_path, size_t p_capacity) {
 	return MultiByteToWideChar(CP_UTF8, 0, p_utf8, -1, r_path, (int)p_capacity) != 0;
 }

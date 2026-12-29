@@ -80,6 +80,14 @@ static bool dotnet_start(void) {
 		return false;
 	}
 
+	/* The JIT compiler of .NET copies and clears values of 32 bytes and more (a Basis, a
+	 * Transform3D, a Variant) with 256 bit registers, and does not clear their upper halves
+	 * before it calls native code. Godot is built with SSE, and a processor runs SSE code
+	 * several times slower while those halves are in use: a call such as Node3D.GetBasis
+	 * took 120 ns instead of 37. With 128 bit registers there is nothing to clear. The
+	 * runtime reads the variable when it starts; a value that is set already is kept. */
+	gdil2x_platform_setenv_default("DOTNET_PreferredVectorBitWidth", "128");
+
 	/* 2. Find and load hostfxr. */
 	char_t hostfxr_path[GDIL2X_PATH_MAX];
 	size_t hostfxr_path_size = GDIL2X_PATH_MAX;

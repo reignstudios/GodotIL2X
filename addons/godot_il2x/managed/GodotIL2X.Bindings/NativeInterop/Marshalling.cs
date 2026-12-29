@@ -101,15 +101,21 @@ internal static unsafe class Marshalling
         return (delegate* unmanaged[Cdecl]<void*, void*, void>)function;
     }
 
-    /// <summary>Destroys a value of a built-in type. Does nothing for the types that need no destructor.</summary>
-    public static void Destroy(int type, void* value)
+    /// <summary>Godot's destructor of a built-in type, or 0 for the types that need none.</summary>
+    public static nint Destructor(int type)
     {
         if (!s_destructorKnown[type])
         {
             s_destructors[type] = (nint)Native.VariantGetPtrDestructor(type);
             s_destructorKnown[type] = true;
         }
-        nint function = s_destructors[type];
+        return s_destructors[type];
+    }
+
+    /// <summary>Destroys a value of a built-in type. Does nothing for the types that need no destructor.</summary>
+    public static void Destroy(int type, void* value)
+    {
+        nint function = Destructor(type);
         if (function != 0)
         {
             ((delegate* unmanaged[Cdecl]<void*, void>)function)(value);
@@ -177,14 +183,29 @@ internal static unsafe class Marshalling
     /// Calls a method of a value of Godot by its name, as a script does: <c>call</c> or
     /// <c>emit</c> and the like, which take any number of arguments.
     /// </summary>
-    public static Variant CallVariant(NativeVariant* self, StringName method, Variant[]? arguments, string what)
+    public static Variant CallVariant(NativeVariant* self, StringName method, ReadOnlySpan<Variant> arguments, string what)
     {
-        int count = arguments == null ? 0 : arguments.Length;
-        NativeVariant* variants = (NativeVariant*)System.Runtime.InteropServices.NativeMemory.Alloc((nuint)(count + 1), (nuint)(sizeof(NativeVariant) + sizeof(void*)));
-        void** pointers = (void**)(variants + count + 1);
+        const int OnStack = 8;
+        int count = arguments.Length;
+        void* heap = null;
+        NativeVariant* variants;
+        void** pointers;
+        if (count <= OnStack)
+        {
+            NativeVariant* stackVariants = stackalloc NativeVariant[count + 1];
+            void** stackPointers = stackalloc void*[count + 1];
+            variants = stackVariants;
+            pointers = stackPointers;
+        }
+        else
+        {
+            heap = System.Runtime.InteropServices.NativeMemory.Alloc((nuint)(count + 1), (nuint)(sizeof(NativeVariant) + sizeof(void*)));
+            variants = (NativeVariant*)heap;
+            pointers = (void**)(variants + count + 1);
+        }
         for (int i = 0; i < count; i++)
         {
-            arguments![i].ToNative(&variants[i]);
+            arguments[i].ToNative(&variants[i]);
             pointers[i] = &variants[i];
         }
         nint name = method.NativeValue;
@@ -196,7 +217,10 @@ internal static unsafe class Marshalling
         {
             Native.VariantDestroy(&variants[i]);
         }
-        System.Runtime.InteropServices.NativeMemory.Free(variants);
+        if (heap != null)
+        {
+            System.Runtime.InteropServices.NativeMemory.Free(heap);
+        }
         if (error.Error != 0)
         {
             ErrorReporting.PrintError("The call of " + (string)method + " of " + what + " failed: " + DescribeCallError(error));
@@ -205,17 +229,17 @@ internal static unsafe class Marshalling
         return Variant.TakeNative(&result);
     }
 
-    public static Variant CallVararg(void* bind, void* instance, string method, Variant[]? arguments, int fixedCount, Variant fixed0 = default, Variant fixed1 = default, Variant fixed2 = default)
+    public static Variant CallVararg(void* bind, void* instance, string method, ReadOnlySpan<Variant> arguments, int fixedCount, Variant fixed0 = default, Variant fixed1 = default, Variant fixed2 = default)
     {
         const int OnStack = 16;
-        int count = fixedCount + (arguments == null ? 0 : arguments.Length);
+        int count = fixedCount + arguments.Length;
         NativeVariant* variants;
         void** pointers;
         void* heap = null;
         if (count <= OnStack)
         {
-            NativeVariant* stackVariants = stackalloc NativeVariant[OnStack];
-            void** stackPointers = stackalloc void*[OnStack];
+            NativeVariant* stackVariants = stackalloc NativeVariant[count + 1];
+            void** stackPointers = stackalloc void*[count + 1];
             variants = stackVariants;
             pointers = stackPointers;
         }
@@ -240,7 +264,7 @@ internal static unsafe class Marshalling
         }
         for (int i = fixedCount; i < count; i++)
         {
-            arguments![i - fixedCount].ToNative(&variants[i]);
+            arguments[i - fixedCount].ToNative(&variants[i]);
         }
         for (int i = 0; i < count; i++)
         {

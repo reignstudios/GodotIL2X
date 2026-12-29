@@ -94,4 +94,21 @@ internal sealed class MethodSignature
     public bool IsStatic;
     /// <summary>The values of the last arguments when a caller leaves them out.</summary>
     public Variant[] Defaults = System.Array.Empty<Variant>();
+    /// <summary>For each argument Godot's function that makes the typed value from a Variant, or 0 for "any value".</summary>
+    public nint[] FromVariant = System.Array.Empty<nint>();
+    /// <summary>For each argument Godot's destructor of the typed value, or 0 when it needs none.</summary>
+    public nint[] Destructors = System.Array.Empty<nint>();
+    /// <summary>Godot's function that makes a Variant from the typed result, or 0.</summary>
+    public nint ToVariant;
+    /// <summary>Godot's destructor of the typed result, or 0 when it needs none.</summary>
+    public nint ReturnDestructor;
+    /// <summary>
+    /// For each argument: its value is plain memory (a number, a vector, a color), so Godot's
+    /// function that reads it from a Variant copies a few bytes and does nothing else.
+    /// Such a function is called without telling the collector, as .NET allows for
+    /// a short function that neither waits nor calls back ([SuppressGCTransition]).
+    /// </summary>
+    public bool[] Plain = System.Array.Empty<bool>();
+    /// <summary>The same for the result.</summary>
+    public bool ReturnPlain;
 }

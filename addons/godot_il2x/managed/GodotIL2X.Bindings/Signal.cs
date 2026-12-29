@@ -62,11 +62,14 @@ public readonly unsafe struct Signal : IEquatable<Signal>, IAwaitable<Variant[]>
     }
 
     /// <summary>Emits the signal with the given arguments.</summary>
-    public void Emit(params Variant[] args)
+    public void Emit(params Variant[] args) => Emit(new ReadOnlySpan<Variant>(args));
+
+    /// <summary>The same; arguments given one by one are not put into an array.</summary>
+    public void Emit(params ReadOnlySpan<Variant> args)
     {
         if (!IsNull)
         {
-            _owner!.EmitSignal(_name!, args ?? System.Array.Empty<Variant>());
+            _owner!.EmitSignal(_name!, args);
         }
     }
 
