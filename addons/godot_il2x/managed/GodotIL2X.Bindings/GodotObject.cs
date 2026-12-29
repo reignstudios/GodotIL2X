@@ -667,6 +667,75 @@ public unsafe partial class GodotObject : IDisposable
         }
     }
 
+    // ---- What a C# class overrides to take part in Godot's own handling of an object ----
+
+    /// <summary>
+    /// Godot tells the object something: it entered the tree, it is about to be deleted, a
+    /// script sent a number of its own (<c>Notification(what)</c>). The numbers are the constants
+    /// <c>Notification...</c> of the classes of the engine, such as <c>Node.NotificationReady</c>.
+    /// The classes of the engine have handled the notification before this is called.
+    /// </summary>
+    public virtual void _Notification(int what)
+    {
+    }
+
+    /// <summary>
+    /// Godot sets a property the class has not registered. Return true when the object took
+    /// the value. Together with <see cref="_Get"/> and <see cref="_GetPropertyList"/> this gives
+    /// an object properties that are decided while the game runs.
+    /// </summary>
+    public virtual bool _Set(StringName property, Variant value)
+    {
+        return false;
+    }
+
+    /// <summary>Godot reads a property the class has not registered. Nil means: the object has no such property.</summary>
+    public virtual Variant _Get(StringName property)
+    {
+        return default;
+    }
+
+    /// <summary>
+    /// More properties for the inspector and for saving, besides the exported ones. Each is a
+    /// dictionary as in GDScript's <c>_get_property_list</c>: "name" and "type" (a
+    /// <see cref="Variant.Type"/>), and where needed "hint", "hint_string", "usage" and "class_name".
+    /// </summary>
+    public virtual Godot.Collections.Array<Godot.Collections.Dictionary>? _GetPropertyList()
+    {
+        return null;
+    }
+
+    /// <summary>True when the inspector should offer to put the property back to the value <see cref="_PropertyGetRevert"/> gives.</summary>
+    public virtual bool _PropertyCanRevert(StringName property)
+    {
+        return false;
+    }
+
+    /// <summary>The value the inspector puts a property back to.</summary>
+    public virtual Variant _PropertyGetRevert(StringName property)
+    {
+        return default;
+    }
+
+    /// <summary>
+    /// Godot lists a property of the object, an exported one or one of a class of the engine.
+    /// The dictionary has "name", "type", "hint", "hint_string", "usage" and "class_name";
+    /// what the method changes in it is what Godot shows, for example a "usage" with
+    /// <c>PropertyUsageFlags.ReadOnly</c>.
+    /// </summary>
+    public virtual void _ValidateProperty(Godot.Collections.Dictionary property)
+    {
+    }
+
+    /// <summary>
+    /// The text of the object for <c>str()</c>, <c>print()</c> and <see cref="ToString"/>.
+    /// Null leaves Godot's own text, such as <c>&lt;MyNode#123&gt;</c>.
+    /// </summary>
+    public virtual string? _ToString()
+    {
+        return null;
+    }
+
     public override string ToString()
     {
         void* ptr = _ptr;

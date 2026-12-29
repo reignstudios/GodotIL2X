@@ -1,0 +1,14 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://tests/virtuals/virtuals_helper.gd" id="1"]
+
+[node name="VirtualsTest" type="VirtualsTest"]
+
+[node name="Helper" type="Node" parent="."]
+script = ExtResource("1")
+
+[node name="Protocol" type="ProtocolSample" parent="."]
+
+[node name="Child" type="ProtocolChild" parent="."]
+
+[node name="GrandChild" type="ProtocolGrandChild" parent="."]

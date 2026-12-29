@@ -34,6 +34,17 @@ public static unsafe class ClassRegistrar
     private const uint UsageClassIsEnum = 65536;
     private const uint UsageClassIsBitfield = 512;
 
+    // What RegisterClass is told about a class. Written by the source generator.
+    public const int ClassIsTool = 1;
+    public const int ClassHasNotification = 2;
+    public const int ClassHasSet = 4;
+    public const int ClassHasGet = 8;
+    public const int ClassHasPropertyList = 16;
+    public const int ClassHasCanRevert = 32;
+    public const int ClassHasGetRevert = 64;
+    public const int ClassHasValidateProperty = 128;
+    public const int ClassHasToString = 256;
+
     // A method or virtual is identified to Godot by (class number, method number) packed into a pointer.
     private const int MemberBits = 20;
     private const long MemberMask = (1L << MemberBits) - 1;
@@ -137,8 +148,9 @@ public static unsafe class ClassRegistrar
     /// <param name="factory">Runs the parameterless constructor. Null for an abstract class.</param>
     /// <param name="callVirtual">Calls an overridden virtual method by number.</param>
     /// <param name="callMethod">Calls a registered method by number.</param>
-    /// <param name="isTool">True when the class also runs inside the editor.</param>
-    public static ClassInfo RegisterClass(string name, string baseName, Func<GodotObject>? factory, PtrCallDispatch? callVirtual, PtrCallDispatch? callMethod, bool isTool)
+    /// <param name="flags">What the class is and overrides: the <c>Class...</c> constants of this class added up.</param>
+    /// <param name="iconPath">The path of the icon the editor shows for the class ("res://..."), or "" for that of the base class.</param>
+    public static ClassInfo RegisterClass(string name, string baseName, Func<GodotObject>? factory, PtrCallDispatch? callVirtual, PtrCallDispatch? callMethod, int flags, string iconPath)
     {
         if (!s_byName.TryGetValue(baseName, out ClassInfo? baseClass))
         {
@@ -170,7 +182,49 @@ public static unsafe class ClassRegistrar
         creation.IsAbstract = (byte)(factory == null ? 1 : 0);
         creation.IsExposed = 1;
         // A "runtime" class is a placeholder in the editor: it shows its properties but runs no code.
-        creation.IsRuntime = (byte)(isTool ? 0 : 1);
+        creation.IsRuntime = (byte)((flags & ClassIsTool) != 0 ? 0 : 1);
+        // Godot asks only the class of the object itself, never a base class, so each of these
+        // is set on every class below the one that overrides the C# method. The property list
+        // is the exception: there Godot asks every class in turn (see the source generator).
+        if ((flags & ClassHasNotification) != 0)
+        {
+            creation.NotificationFunc = (delegate* unmanaged[Cdecl]<void*, int, byte, void>)&InstanceNotification;
+        }
+        if ((flags & ClassHasSet) != 0)
+        {
+            creation.SetFunc = (delegate* unmanaged[Cdecl]<void*, void*, void*, byte>)&InstanceSet;
+        }
+        if ((flags & ClassHasGet) != 0)
+        {
+            creation.GetFunc = (delegate* unmanaged[Cdecl]<void*, void*, void*, byte>)&InstanceGet;
+        }
+        if ((flags & ClassHasPropertyList) != 0)
+        {
+            creation.GetPropertyListFunc = (delegate* unmanaged[Cdecl]<void*, uint*, GDExtensionPropertyInfo*>)&InstanceGetPropertyList;
+            creation.FreePropertyListFunc = (delegate* unmanaged[Cdecl]<void*, GDExtensionPropertyInfo*, uint, void>)&InstanceFreePropertyList;
+        }
+        if ((flags & ClassHasCanRevert) != 0)
+        {
+            creation.PropertyCanRevertFunc = (delegate* unmanaged[Cdecl]<void*, void*, byte>)&InstancePropertyCanRevert;
+        }
+        if ((flags & ClassHasGetRevert) != 0)
+        {
+            creation.PropertyGetRevertFunc = (delegate* unmanaged[Cdecl]<void*, void*, void*, byte>)&InstancePropertyGetRevert;
+        }
+        if ((flags & ClassHasValidateProperty) != 0)
+        {
+            creation.ValidatePropertyFunc = (delegate* unmanaged[Cdecl]<void*, GDExtensionPropertyInfo*, byte>)&InstanceValidateProperty;
+        }
+        if ((flags & ClassHasToString) != 0)
+        {
+            creation.ToStringFunc = (delegate* unmanaged[Cdecl]<void*, byte*, void*, void>)&InstanceToString;
+        }
+        nint nativeIconPath = 0;
+        if (!string.IsNullOrEmpty(iconPath))
+        {
+            nativeIconPath = Marshalling.NewString(iconPath);
+            creation.IconPath = &nativeIconPath;
+        }
         creation.CreateInstanceFunc = &CreateInstance;
         creation.FreeInstanceFunc = &FreeInstance;
         creation.GetVirtualCallDataFunc = &GetVirtualCallData;
@@ -185,6 +239,10 @@ public static unsafe class ClassRegistrar
         nint nativeName = info.NativeName;
         nint nativeBaseName = baseClass.NativeName;
         Native.ClassdbRegisterExtensionClass6(Native.Library, &nativeName, &nativeBaseName, &creation);
+        if (nativeIconPath != 0)
+        {
+            Marshalling.DestroyString(nativeIconPath);
+        }
 
         s_byName.Add(name, info);
         s_extensionClasses.Add(info);
@@ -611,6 +669,208 @@ public static unsafe class ClassRegistrar
         {
             ErrorReporting.Report(exception, "a virtual method of a C# node");
         }
+    }
+
+    // ---- Godot's own handling of an object, for the C# classes that override the method ----
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void InstanceNotification(void* instance, int what, byte reversed)
+    {
+        try
+        {
+            // An object that is being collected while Godot shuts down is told nothing any more.
+            GodotObject.FromInstanceHandle(instance)?._Notification(what);
+        }
+        catch (Exception exception)
+        {
+            ErrorReporting.Report(exception, "_Notification of a C# class");
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static byte InstanceSet(void* instance, void* name, void* value)
+    {
+        try
+        {
+            return (byte)(InstanceOf(instance)._Set(GodotMarshal.ReadStringName(name), Variant.FromNative(value)) ? 1 : 0);
+        }
+        catch (Exception exception)
+        {
+            ErrorReporting.Report(exception, "_Set of a C# class");
+            return 0;
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static byte InstanceGet(void* instance, void* name, void* result)
+    {
+        try
+        {
+            Variant value = InstanceOf(instance)._Get(GodotMarshal.ReadStringName(name));
+            if (value.VariantType == Variant.Type.Nil)
+            {
+                return 0;
+            }
+            GodotMarshal.WriteVariant(result, value);
+            return 1;
+        }
+        catch (Exception exception)
+        {
+            ErrorReporting.Report(exception, "_Get of a C# class");
+            return 0;
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static byte InstancePropertyCanRevert(void* instance, void* name)
+    {
+        try
+        {
+            return (byte)(InstanceOf(instance)._PropertyCanRevert(GodotMarshal.ReadStringName(name)) ? 1 : 0);
+        }
+        catch (Exception exception)
+        {
+            ErrorReporting.Report(exception, "_PropertyCanRevert of a C# class");
+            return 0;
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static byte InstancePropertyGetRevert(void* instance, void* name, void* result)
+    {
+        try
+        {
+            Variant value = InstanceOf(instance)._PropertyGetRevert(GodotMarshal.ReadStringName(name));
+            GodotMarshal.WriteVariant(result, value);
+            return 1;
+        }
+        catch (Exception exception)
+        {
+            ErrorReporting.Report(exception, "_PropertyGetRevert of a C# class");
+            return 0;
+        }
+    }
+
+    /// <summary>
+    /// The list of <c>_GetPropertyList</c> as Godot's structs, in one block of memory: the
+    /// structs first, then for each of them the three names it points to.
+    /// </summary>
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static GDExtensionPropertyInfo* InstanceGetPropertyList(void* instance, uint* count)
+    {
+        *count = 0;
+        try
+        {
+            Collections.Array<Collections.Dictionary>? list = InstanceOf(instance)._GetPropertyList();
+            if (list == null || list.Count == 0)
+            {
+                return null;
+            }
+            int length = list.Count;
+            byte* block = (byte*)NativeMemory.AllocZeroed((nuint)(length * (sizeof(GDExtensionPropertyInfo) + 3 * sizeof(nint))));
+            GDExtensionPropertyInfo* infos = (GDExtensionPropertyInfo*)block;
+            nint* strings = (nint*)(block + length * sizeof(GDExtensionPropertyInfo));
+            for (int i = 0; i < length; i++)
+            {
+                using Collections.Dictionary entry = list[i];
+                FillInfo(&infos[i], &strings[i * 3], InfoFromDictionary(entry));
+            }
+            *count = (uint)length;
+            return infos;
+        }
+        catch (Exception exception)
+        {
+            ErrorReporting.Report(exception, "_GetPropertyList of a C# class");
+            return null;
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void InstanceFreePropertyList(void* instance, GDExtensionPropertyInfo* list, uint count)
+    {
+        try
+        {
+            if (list == null)
+            {
+                return;
+            }
+            nint* strings = (nint*)((byte*)list + count * sizeof(GDExtensionPropertyInfo));
+            for (uint i = 0; i < count; i++)
+            {
+                FreeInfo(&strings[i * 3]);
+            }
+            NativeMemory.Free(list);
+        }
+        catch (Exception exception)
+        {
+            ErrorReporting.Report(exception, "the release of a property list");
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static byte InstanceValidateProperty(void* instance, GDExtensionPropertyInfo* property)
+    {
+        try
+        {
+            GodotObject target = InstanceOf(instance);
+            using var entry = new Collections.Dictionary();
+            entry["name"] = GodotMarshal.ReadStringName(property->Name);
+            entry["class_name"] = GodotMarshal.ReadStringName(property->ClassName);
+            entry["type"] = (long)property->Type;
+            entry["hint"] = (long)property->Hint;
+            entry["hint_string"] = GodotMarshal.ReadString(property->HintString);
+            entry["usage"] = (long)property->Usage;
+            target._ValidateProperty(entry);
+
+            ValueInfo changed = InfoFromDictionary(entry);
+            using (var name = new StringName(changed.Name))
+            using (var className = new StringName(changed.ClassName))
+            {
+                GodotMarshal.WriteStringName(property->Name, name);
+                GodotMarshal.WriteStringName(property->ClassName, className);
+            }
+            GodotMarshal.WriteString(property->HintString, changed.HintString);
+            property->Type = changed.Type;
+            property->Hint = (uint)changed.Hint;
+            property->Usage = changed.Usage;
+            return 1;
+        }
+        catch (Exception exception)
+        {
+            ErrorReporting.Report(exception, "_ValidateProperty of a C# class");
+            return 0;
+        }
+    }
+
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void InstanceToString(void* instance, byte* isValid, void* result)
+    {
+        *isValid = 0;
+        try
+        {
+            string? text = InstanceOf(instance)._ToString();
+            if (text != null)
+            {
+                GodotMarshal.WriteString(result, text);
+                *isValid = 1;
+            }
+        }
+        catch (Exception exception)
+        {
+            ErrorReporting.Report(exception, "_ToString of a C# class");
+        }
+    }
+
+    /// <summary>A property as a script describes it in a dictionary: "name", "type" and the rest.</summary>
+    private static ValueInfo InfoFromDictionary(Collections.Dictionary entry)
+    {
+        string name = entry.TryGetValue("name", out Variant value) ? value.AsString() : "";
+        int type = entry.TryGetValue("type", out value) ? value.AsInt32() : 0;
+        string className = entry.TryGetValue("class_name", out value) ? value.AsString() : "";
+        int hint = entry.TryGetValue("hint", out value) ? value.AsInt32() : 0;
+        string hintString = entry.TryGetValue("hint_string", out value) ? value.AsString() : "";
+        uint usage = entry.TryGetValue("usage", out value) ? (uint)value.AsInt64() : ValueInfo.UsageDefault;
+        return new ValueInfo(name, type, 0, className, hint, hintString, usage);
     }
 
     /// <summary>A registered method, called with typed values (a "ptrcall").</summary>

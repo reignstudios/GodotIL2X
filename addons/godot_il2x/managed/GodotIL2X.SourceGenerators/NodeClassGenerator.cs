@@ -1105,7 +1105,8 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
             .Append(type.IsAbstract ? "null" : "GodotCreate").Append(", ")
             .Append(virtuals.Count > 0 ? "GodotCallVirtual" : "null").Append(", ")
             .Append(exports.Count + methods.Count > 0 ? "GodotCallMethod" : "null").Append(", ")
-            .Append(isTool ? "true" : "false").AppendLine(");");
+            .Append(ClassFlags(type, isTool)).Append(", ")
+            .Append(Literal(IconPath(type))).AppendLine(");");
         text.Append(body).Append(Registrar).Append(".BindType(s_godotClassInfo, typeof(").Append(type.Name).AppendLine("));");
         for (int i = 0; i < virtuals.Count; i++)
         {
@@ -1293,6 +1294,82 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
             text.AppendLine("}");
         }
         return text.ToString();
+    }
+
+    // The methods of GodotObject a class overrides to take part in Godot's own handling of an
+    // object, and what RegisterClass is told for each (ClassRegistrar.ClassHas...).
+    private static readonly (string Name, int Flag)[] s_protocol =
+    {
+        ("_Notification", 2), ("_Set", 4), ("_Get", 8), ("_GetPropertyList", 16), ("_PropertyCanRevert", 32),
+        ("_PropertyGetRevert", 64), ("_ValidateProperty", 128), ("_ToString", 256),
+    };
+
+    private const int PropertyListFlag = 16;
+
+    /// <summary>What RegisterClass is told about the class: [Tool], and which of the methods above it overrides.</summary>
+    private static int ClassFlags(INamedTypeSymbol type, bool isTool)
+    {
+        int flags = (isTool ? 1 : 0) | ProtocolOverrides(type);
+        // Godot asks only the class of the object itself for these, so a class below the one
+        // that overrides has to answer too: every class says what it or a base class overrides.
+        // For the property list Godot asks every registered class in turn, so there only the
+        // first registered class that has an override answers (with the list of the object, by
+        // a virtual call): otherwise the list would be there once for each class.
+        if ((flags & PropertyListFlag) != 0)
+        {
+            for (INamedTypeSymbol? ancestor = type.BaseType; ancestor != null && !TypeMarshal.IsInBindings(ancestor); ancestor = ancestor.BaseType)
+            {
+                if (IsRegistered(ancestor))
+                {
+                    if ((ProtocolOverrides(ancestor) & PropertyListFlag) != 0)
+                    {
+                        flags &= ~PropertyListFlag;
+                    }
+                    break;
+                }
+            }
+        }
+        return flags;
+    }
+
+    /// <summary>The methods of <see cref="s_protocol"/> that the class or one of its C# base classes overrides, as flags.</summary>
+    private static int ProtocolOverrides(INamedTypeSymbol type)
+    {
+        int flags = 0;
+        for (INamedTypeSymbol? current = type; current != null && !TypeMarshal.IsInBindings(current); current = current.BaseType)
+        {
+            foreach (ISymbol member in current.GetMembers())
+            {
+                if (member is not IMethodSymbol { IsOverride: true } method)
+                {
+                    continue;
+                }
+                IMethodSymbol root = method;
+                while (root.OverriddenMethod != null)
+                {
+                    root = root.OverriddenMethod;
+                }
+                if (root.ContainingType.Name != "GodotObject" || !TypeMarshal.IsInBindings(root.ContainingType))
+                {
+                    continue;
+                }
+                foreach ((string name, int flag) in s_protocol)
+                {
+                    if (root.Name == name)
+                    {
+                        flags |= flag;
+                    }
+                }
+            }
+        }
+        return flags;
+    }
+
+    /// <summary>The path given with [Icon("res://...")], or "".</summary>
+    private static string IconPath(INamedTypeSymbol type)
+    {
+        AttributeData? icon = FindAttribute(type, "Godot.IconAttribute");
+        return icon != null && icon.ConstructorArguments.Length > 0 && icon.ConstructorArguments[0].Value is string path ? path : "";
     }
 
     /// <summary>A nested class with the names inside Godot of members of the class, on top of that of the base class.</summary>

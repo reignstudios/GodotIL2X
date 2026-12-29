@@ -189,6 +189,22 @@ namespace Godot
     }
 
     /// <summary>
+    /// The icon the editor shows for a C# class, in the scene tree and in the dialog that
+    /// creates a node: <c>[Icon("res://icons/car.svg")]</c>. Without it the class has the icon
+    /// of its base class.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Class)]
+    public sealed class IconAttribute : Attribute
+    {
+        public IconAttribute(string path)
+        {
+            Path = path;
+        }
+
+        public string Path { get; }
+    }
+
+    /// <summary>
     /// Makes a node class run inside the editor too. Without it the editor shows
     /// the node and its properties but does not run its C# code.
     /// </summary>
