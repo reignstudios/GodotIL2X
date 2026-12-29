@@ -44,5 +44,10 @@ typedef struct {
 } gdil2x_runtime;
 
 extern const gdil2x_runtime gdil2x_runtime_dotnet;
+extern const gdil2x_runtime gdil2x_runtime_il2x;
+
+/* The game library of the runtime "il2x", next to this library unless the setting
+ * "il2x_library" names another place. */
+#define GDIL2X_IL2X_GAME_LIBRARY GDIL2X_LIBRARY_NAME("godot_il2x_game")
 
 #endif

@@ -105,4 +105,58 @@ void *gdil2x_platform_get_symbol(void *p_library, const char *p_name) {
 	return (void *)GetProcAddress((HMODULE)p_library, p_name);
 }
 
+struct gdil2x_worker {
+	HANDLE thread;
+	HANDLE ready;
+	gdil2x_worker_function function;
+	void *userdata;
+};
+
+static DWORD WINAPI worker_main(LPVOID p_parameter) {
+	gdil2x_worker *worker = (gdil2x_worker *)p_parameter;
+	worker->function(worker->userdata);
+	return 0;
+}
+
+gdil2x_worker *gdil2x_platform_worker_start(gdil2x_worker_function p_function, void *p_userdata) {
+	gdil2x_worker *worker = (gdil2x_worker *)calloc(1, sizeof(gdil2x_worker));
+	if (worker == NULL) {
+		return NULL;
+	}
+	worker->function = p_function;
+	worker->userdata = p_userdata;
+	worker->ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+	if (worker->ready != NULL) {
+		worker->thread = CreateThread(NULL, 0, worker_main, worker, 0, NULL);
+	}
+	if (worker->ready == NULL || worker->thread == NULL) {
+		if (worker->ready != NULL) {
+			CloseHandle(worker->ready);
+		}
+		free(worker);
+		return NULL;
+	}
+	return worker;
+}
+
+void gdil2x_platform_worker_set_ready(gdil2x_worker *p_worker) {
+	SetEvent(p_worker->ready);
+}
+
+gdil2x_wait_result gdil2x_platform_worker_wait_ready(gdil2x_worker *p_worker, unsigned int p_timeout_ms) {
+	HANDLE handles[2] = { p_worker->ready, p_worker->thread };
+	DWORD result = WaitForMultipleObjects(2, handles, FALSE, p_timeout_ms);
+	if (result == WAIT_OBJECT_0) {
+		return GDIL2X_WAIT_READY;
+	}
+	if (result == WAIT_OBJECT_0 + 1) {
+		return GDIL2X_WAIT_ENDED;
+	}
+	return GDIL2X_WAIT_TIMEOUT;
+}
+
+bool gdil2x_platform_worker_wait_end(gdil2x_worker *p_worker, unsigned int p_timeout_ms) {
+	return WaitForSingleObject(p_worker->thread, p_timeout_ms) == WAIT_OBJECT_0;
+}
+
 #endif

@@ -87,6 +87,7 @@ void gdil2x_error(const char *p_format, ...) {
 
 static const gdil2x_runtime *const s_runtimes[] = {
 	&gdil2x_runtime_dotnet,
+	&gdil2x_runtime_il2x,
 };
 
 static pchar s_library_dir[GDIL2X_PATH_MAX];
@@ -99,8 +100,11 @@ const pchar *gdil2x_library_dir(void) {
 static void load_settings(void) {
 	pchar path[GDIL2X_PATH_MAX];
 	/* In a project the library sits in addons/godot_il2x/bin and the settings one
-	 * folder up. A file next to the library comes last, so it wins. */
-	if (gdil2x_platform_resolve_path(s_library_dir, PSTR("../godot_il2x.cfg"), path, GDIL2X_PATH_MAX)) {
+	 * folder up, next to the .gdextension file. In an exported game the library sits
+	 * next to the executable, and the folder above is none of ours.
+	 * A file next to the library comes last, so it wins. */
+	if (gdil2x_platform_resolve_path(s_library_dir, PSTR("../godot_il2x.gdextension"), path, GDIL2X_PATH_MAX) && gdil2x_platform_file_exists(path) &&
+			gdil2x_platform_resolve_path(s_library_dir, PSTR("../godot_il2x.cfg"), path, GDIL2X_PATH_MAX)) {
 		gdil2x_config_load(path);
 	}
 	if (gdil2x_platform_resolve_path(s_library_dir, PSTR("godot_il2x.cfg"), path, GDIL2X_PATH_MAX)) {
@@ -119,7 +123,13 @@ static const gdil2x_runtime *choose_runtime(void) {
 		name = from_environment;
 	}
 	if (name == NULL) {
-		gdil2x_error("GodotIL2X: no runtime is chosen. Set \"runtime = dotnet\" in addons/godot_il2x/godot_il2x.cfg.");
+		/* No setting: an exported game says which runtime it is for by the files it has.
+		 * The game library of IL2X next to this library means IL2X. */
+		pchar path[GDIL2X_PATH_MAX];
+		if (gdil2x_platform_resolve_path(s_library_dir, GDIL2X_IL2X_GAME_LIBRARY, path, GDIL2X_PATH_MAX) && gdil2x_platform_file_exists(path)) {
+			return &gdil2x_runtime_il2x;
+		}
+		gdil2x_error("GodotIL2X: no runtime is chosen. Set \"runtime = dotnet\" or \"runtime = il2x\" in godot_il2x.cfg (in a project: addons/godot_il2x/godot_il2x.cfg; in an exported game: next to the executable).");
 		return NULL;
 	}
 	size_t count = sizeof(s_runtimes) / sizeof(s_runtimes[0]);

@@ -95,7 +95,7 @@ All commands run from the root of this repository, in PowerShell. `<godot>` is t
    <godot> --headless --path . --import
    ```
 
-The native library reads `addons/godot_il2x/godot_il2x.cfg` (`runtime = dotnet`); the environment variable `GODOT_IL2X_RUNTIME` overrides it. When .NET 10 or the game's assembly is missing, Godot prints an error and keeps running without the C# classes.
+The native library reads `addons/godot_il2x/godot_il2x.cfg` (`runtime = dotnet` or `runtime = il2x`); the environment variable `GODOT_IL2X_RUNTIME` overrides it. When the runtime or the game's C# code is missing, Godot prints an error and keeps running without the C# classes.
 
 ## Building for IL2X
 
@@ -106,3 +106,14 @@ The native library reads `addons/godot_il2x/godot_il2x.cfg` (`runtime = dotnet`)
 ```
 
 The collector is PortableGC, IL2X's default. The game library is `.godot/godot_il2x/il2x/msvc/c/bin/msvc/GodotIL2X.dll`; it exports `IL2X_Main`, `IL2X_Shutdown` and `godot_il2x_init`. The command builds the C# project in `Release` first, so `godot_il2x_game.cfg` then names the `Release` assembly for the .NET runtime.
+
+The runtime `il2x` of the native library loads the game library from `addons/godot_il2x/bin/godot_il2x_game.dll`, a fixed name next to the native library, so copy the published library there under that name. (The setting `il2x_library`, a path relative to the native library, names another place.) It starts one thread that stays inside `IL2X_Main`, waits until `Main` reports that it runs, and calls `IL2X_Shutdown` after Godot's last deinitialize call. Nothing of .NET is loaded on this path.
+
+Run the game on IL2X without changing the settings file:
+
+```text
+$env:GODOT_IL2X_RUNTIME = 'il2x'
+<godot> --headless --path . --fixed-fps 60 -- --selftest
+```
+
+When the IL2X program ends, PortableGC writes one line of its own to the error output (`PortableGC: collections=... retain high-water=...`). That is IL2X, not an error.

@@ -42,4 +42,33 @@ bool gdil2x_platform_path_to_utf8(const pchar *p_path, char *r_utf8, size_t p_ca
 void *gdil2x_platform_load_library(const pchar *p_path);
 void *gdil2x_platform_get_symbol(void *p_library, const char *p_name);
 
+/* The file name of a shared library: "name.dll", "libname.so", "libname.dylib". */
+#ifdef _WIN32
+#define GDIL2X_LIBRARY_NAME(name) PSTR(name) PSTR(".dll")
+#elif defined(__APPLE__)
+#define GDIL2X_LIBRARY_NAME(name) "lib" name ".dylib"
+#else
+#define GDIL2X_LIBRARY_NAME(name) "lib" name ".so"
+#endif
+
+/* A thread that runs one function, with a "ready" flag the function may raise.
+ * Used for a runtime whose main function has to keep running on a thread of its own. */
+typedef struct gdil2x_worker gdil2x_worker;
+typedef void (*gdil2x_worker_function)(void *p_userdata);
+
+typedef enum {
+	GDIL2X_WAIT_READY, /* The flag was raised. */
+	GDIL2X_WAIT_ENDED, /* The function returned. */
+	GDIL2X_WAIT_TIMEOUT,
+} gdil2x_wait_result;
+
+/* NULL when the thread could not be started. A worker is never freed: there is one per process. */
+gdil2x_worker *gdil2x_platform_worker_start(gdil2x_worker_function p_function, void *p_userdata);
+/* May be called from the worker's own thread. */
+void gdil2x_platform_worker_set_ready(gdil2x_worker *p_worker);
+/* Waits until the flag is raised, the function returned or the time is up, whichever comes first. */
+gdil2x_wait_result gdil2x_platform_worker_wait_ready(gdil2x_worker *p_worker, unsigned int p_timeout_ms);
+/* True when the function returned within the time. */
+bool gdil2x_platform_worker_wait_end(gdil2x_worker *p_worker, unsigned int p_timeout_ms);
+
 #endif
