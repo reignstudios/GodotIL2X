@@ -1,0 +1,43 @@
+# Godot 4+ specific ignores
+.godot/
+/android/
+
+# Kept in git on purpose, as Godot 4 expects: *.import, *.uid and
+# export_presets.cfg. Do not add them here.
+
+# Godot: per-user and temporary files
+*.translation
+*.tmp
+*~
+
+# Exported games (export into this folder, or outside the project)
+/export/
+
+# .NET build output and per-user IDE files
+bin/
+obj/
+.vs/
+.idea/
+*.user
+*.suo
+*.DotSettings.user
+launchSettings.json
+
+# C build of the native library: intermediate and debug files.
+# What is built goes into a bin/ folder, which is ignored above.
+*.obj
+*.o
+*.ilk
+*.exp
+*.pdb
+*.iobj
+*.ipdb
+
+# IL2X output ("il2x" is the default folder of il2x publish)
+il2x/
+
+# Logs and files of the system
+*.log
+Thumbs.db
+Desktop.ini
+.DS_Store
