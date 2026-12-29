@@ -74,6 +74,12 @@ func _process(_delta: float) -> bool:
 			var edited := EditorInterface.get_edited_scene_root()
 			if (edited != null and edited.scene_file_path == CAR) or _frames > FRAME_LIMIT:
 				_car(edited)
+				_next()
+		4:
+			# The editor makes its class reference on another thread while it starts.
+			var text := _help_text("EditorDocProbe")
+			if text.contains("meters per second") or _frames > FRAME_LIMIT:
+				_documentation(text)
 				_end()
 	return false
 
@@ -215,6 +221,32 @@ func _inspector_plugin(notes: Array) -> void:
 
 ## The car of the main scene, opened in the editor: the settings the inspector shows.
 ## The car has no [Tool], so what the editor holds is a stand-in for it.
+## What the editor's help shows for a class: the text of its page, without the marks.
+## Asks for the page again every now and then, until the class reference has the class.
+func _help_text(class_name_: String) -> String:
+	var editor := EditorInterface.get_script_editor()
+	if _frames % 30 == 1:
+		editor.goto_help("class_name:" + class_name_)
+	for help in editor.find_children("*", "EditorHelp", true, false):
+		for label in help.find_children("*", "RichTextLabel", true, false):
+			var text: String = label.get_parsed_text()
+			if text.contains(class_name_):
+				return text
+	return ""
+
+
+## The doc comments of a C# class, as the editor's help shows them.
+func _documentation(text: String) -> void:
+	_check("help.class_summary", text.contains("A class whose doc comments the editor's help shows."), text)
+	_check("help.class_remarks", text.contains("The long description, with some code, a word about Speed, a bracket [like this] and bold text.")
+			and text.contains("And a second paragraph."))
+	_check("help.property", text.contains("How fast it is, in meters per second."))
+	_check("help.method", text.contains("Takes health away.") and text.contains("amount_taken: How much is taken.")
+			and text.contains("Returns: What is left, see amount_taken."))
+	_check("help.signal", text.contains("Emitted when the health has changed."))
+	_check("help.constant_and_enum", text.contains("The most health there is.") and text.contains("It waits.") and text.contains("It runs about."))
+
+
 func _car(car: Node) -> void:
 	_check("car.opens", car != null and car.get_class() == "Car" and car.is_class("CharacterBody3D"))
 	if car == null or car.get_class() != "Car":

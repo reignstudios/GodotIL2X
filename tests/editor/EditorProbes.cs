@@ -33,3 +33,38 @@ public partial class EditorProbeTool : Node
     [ExportToolButton("Count", Icon = "Add")]
     public Callable CountButton => Callable.From(() => { ReadyRuns += 10; });
 }
+
+/// <summary>A class whose doc comments the editor's help shows.</summary>
+/// <remarks>
+/// The long description, with <c>some code</c>, a word about <see cref="Speed"/>,
+/// a bracket [like this] and <b>bold</b> text.
+/// <para>And a second paragraph.</para>
+/// </remarks>
+public partial class EditorDocProbe : Node
+{
+    /// <summary>How fast it is, in meters per second.</summary>
+    [Export] public float Speed { get; set; } = 2f;
+
+    // Has no doc comment: the help lists it without a description.
+    [Export] public int Plain { get; set; }
+
+    /// <summary>Takes health away.</summary>
+    /// <param name="amountTaken">How much is taken.</param>
+    /// <returns>What is left, see <paramref name="amountTaken"/>.</returns>
+    [Export] public int TakeDamage(int amountTaken) => MaxHealth - amountTaken;
+
+    /// <summary>Emitted when the health has changed.</summary>
+    [Signal] public delegate void HealthChangedEventHandler(int newValue);
+
+    /// <summary>The most health there is.</summary>
+    [Export] public const int MaxHealth = 10;
+
+    [Export]
+    public enum Mode
+    {
+        /// <summary>It waits.</summary>
+        Idle,
+        /// <summary>It runs about.</summary>
+        Running,
+    }
+}

@@ -30,4 +30,10 @@ PASS editor.car.tuning_kit_loads_in_the_editor
 PASS editor.car.keeps_what_is_set
 PASS editor.car.scene_stores_what_differs
 PASS editor.car.scene_gives_it_back
-EDITORTEST passed=32 failed=0
+PASS editor.help.class_summary
+PASS editor.help.class_remarks
+PASS editor.help.property
+PASS editor.help.method
+PASS editor.help.signal
+PASS editor.help.constant_and_enum
+EDITORTEST passed=38 failed=0

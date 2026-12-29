@@ -218,10 +218,90 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
                 text.AppendLine("            global::Godot.NativeInterop.ClassRegistrar.AddEditorPlugin(\"" + result.Name + "\");");
             }
         }
+        // What the doc comments of the classes say, for the editor's help.
+        foreach (ClassResult result in registered)
+        {
+            if (result.Documentation != null)
+            {
+                text.AppendLine("            global::Godot.NativeInterop.ClassRegistrar.LoadDocumentation(" + SymbolDisplay.FormatLiteral(result.Documentation, true) + ");");
+            }
+        }
         text.AppendLine("        }");
         text.AppendLine("    }");
         text.AppendLine("}");
         output.AddSource("GodotIL2X.GameEntry.g.cs", text.ToString());
+    }
+
+    /// <summary>
+    /// The class reference of a class in Godot's XML form, made from the doc comments of the
+    /// class and of what it gives to Godot, or null when nothing of it has a doc comment.
+    /// Godot takes the descriptions from it by name; the types and arguments it knows itself.
+    /// </summary>
+    private static string? WriteDocumentation(INamedTypeSymbol type, string baseGodotName, List<ExportedMember> exports, List<ExportedMethod> methods, List<ExportedConstant> constants, List<SignalInfo> signals)
+    {
+        System.Xml.Linq.XElement? classDoc = DocComments.Read(type);
+        string brief = DocComments.Summary(classDoc);
+        string description = DocComments.Remarks(classDoc);
+        if (brief.Length == 0 && description.Length == 0 && !exports.Any(static e => e.Doc.Length > 0) && !methods.Any(static m => m.Doc.Length > 0) &&
+            !constants.Any(static c => c.Doc.Length > 0) && !signals.Any(static s => s.Doc.Length > 0))
+        {
+            return null;
+        }
+
+        var xml = new StringBuilder();
+        DocComments.Open(xml, type.Name, baseGodotName, brief, description);
+        if (methods.Any(static m => m.Doc.Length > 0))
+        {
+            xml.Append("<methods>\n");
+            foreach (ExportedMethod method in methods.Where(static m => m.Doc.Length > 0))
+            {
+                xml.Append("<method name=\"").Append(DocComments.Xml(method.GodotName)).Append("\">\n<description>\n")
+                    .Append(DocComments.Xml(method.Doc)).Append("\n</description>\n</method>\n");
+            }
+            xml.Append("</methods>\n");
+        }
+        if (exports.Any(static e => e.Doc.Length > 0))
+        {
+            xml.Append("<members>\n");
+            foreach (ExportedMember member in exports.Where(static e => e.Doc.Length > 0))
+            {
+                xml.Append("<member name=\"").Append(DocComments.Xml(member.GodotName)).Append("\" type=\"")
+                    .Append(DocComments.Xml(DocComments.TypeName(member.Shape.Type, member.Shape.ClassName))).Append("\">\n")
+                    .Append(DocComments.Xml(member.Doc)).Append("\n</member>\n");
+            }
+            xml.Append("</members>\n");
+        }
+        if (signals.Any(static s => s.Doc.Length > 0))
+        {
+            xml.Append("<signals>\n");
+            foreach (SignalInfo signal in signals.Where(static s => s.Doc.Length > 0))
+            {
+                xml.Append("<signal name=\"").Append(DocComments.Xml(signal.GodotName)).Append("\">\n<description>\n")
+                    .Append(DocComments.Xml(signal.Doc)).Append("\n</description>\n</signal>\n");
+            }
+            xml.Append("</signals>\n");
+        }
+        if (constants.Any(static c => c.Doc.Length > 0))
+        {
+            // Godot looks a constant up in this list by its name, so the list is in the order of the names.
+            xml.Append("<constants>\n");
+            foreach (ExportedConstant constant in constants.Where(static c => c.Doc.Length > 0).OrderBy(static c => c.Name, StringComparer.Ordinal))
+            {
+                xml.Append("<constant name=\"").Append(DocComments.Xml(constant.Name)).Append("\" value=\"").Append(constant.Value).Append('"');
+                if (constant.EnumName.Length > 0)
+                {
+                    xml.Append(" enum=\"").Append(DocComments.Xml(constant.EnumName)).Append('"');
+                    if (constant.IsBitfield)
+                    {
+                        xml.Append(" is_bitfield=\"true\"");
+                    }
+                }
+                xml.Append(">\n").Append(DocComments.Xml(constant.Doc)).Append("\n</constant>\n");
+            }
+            xml.Append("</constants>\n");
+        }
+        DocComments.Close(xml);
+        return xml.ToString();
     }
 
     // ---- One class ----
@@ -331,6 +411,7 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         string source = WriteClass(type, baseGodotName, isTool, hidesBaseRegister, virtuals, exports, methods, constants, signals);
         string registerCall = "global::" + fullName + ".GodotRegister();";
         var result = new ClassResult(fullName, type.Name, location, source, registerCall, depth, diagnostics);
+        result.Documentation = WriteDocumentation(type, baseGodotName, exports, methods, constants, signals);
         result.IsEditor = isEditor;
         result.IsPlugin = isEditor && !type.IsAbstract && DerivesFromEngineClass(type, "EditorPlugin");
         return result;
@@ -698,6 +779,7 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
                 exported.Setter = FreeMethodName("set_" + godotName, taken);
                 exported.Headings.AddRange(headings);
                 headings.Clear();
+                exported.Doc = DocComments.Description(member);
                 exports.Add(exported);
             }
         }
@@ -863,6 +945,7 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
                         }
                     }
                 }
+                exported.Doc = DocComments.Description(method);
                 methods.Add(exported);
             }
         }
@@ -1003,7 +1086,7 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
                         diagnostics.Add(new DiagnosticInfo(s_constantShape, location, member.Name, "the class has a constant '" + name + "' inside Godot already"));
                         continue;
                     }
-                    constants.Add(new ExportedConstant("", name, ValueShape.ToInt64(field.ConstantValue), false));
+                    constants.Add(new ExportedConstant("", name, ValueShape.ToInt64(field.ConstantValue), false) { Doc = DocComments.Description(field) });
                 }
                 else if (member is INamedTypeSymbol { TypeKind: TypeKind.Enum } nested)
                 {
@@ -1039,7 +1122,7 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
                             clash = valueName;
                             break;
                         }
-                        values.Add(new ExportedConstant(enumName, valueName, ValueShape.ToInt64(value.ConstantValue), isFlags));
+                        values.Add(new ExportedConstant(enumName, valueName, ValueShape.ToInt64(value.ConstantValue), isFlags) { Doc = DocComments.Description(value) });
                     }
                     if (clash != null)
                     {
@@ -1154,7 +1237,7 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
                 diagnostics.Add(new DiagnosticInfo(s_signalShape, location, nested.Name, "the type '" + unsupported + "' cannot be an argument of a signal"));
                 continue;
             }
-            signals.Add(new SignalInfo(name, GivenName(signalAttribute) ?? GodotNaming.Member(name), nested.Name, parameters));
+            signals.Add(new SignalInfo(name, GivenName(signalAttribute) ?? GodotNaming.Member(name), nested.Name, parameters) { Doc = DocComments.Description(nested) });
         }
         return signals;
     }
@@ -1619,6 +1702,8 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         public bool RpcCallLocal { get; set; }
         public long RpcTransferMode { get; set; }
         public long RpcChannel { get; set; }
+        /// <summary>The text of the doc comment, for the editor's help.</summary>
+        public string Doc { get; set; } = "";
     }
 
     private sealed class MethodArgument
@@ -1652,6 +1737,8 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         public string Name { get; }
         public long Value { get; }
         public bool IsBitfield { get; }
+        /// <summary>The text of the doc comment, for the editor's help.</summary>
+        public string Doc { get; set; } = "";
     }
 
     private sealed class SignalInfo
@@ -1669,6 +1756,8 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         public string GodotName { get; }
         public string DelegateName { get; }
         public List<SignalParameter> Parameters { get; }
+        /// <summary>The text of the doc comment, for the editor's help.</summary>
+        public string Doc { get; set; } = "";
     }
 
     private sealed class SignalParameter
@@ -1714,6 +1803,8 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         public bool HasSetter { get; }
         /// <summary>The categories, groups and subgroups that start at this member.</summary>
         public List<ExportHeading> Headings { get; } = new List<ExportHeading>();
+        /// <summary>The text of the doc comment, for the editor's help.</summary>
+        public string Doc { get; set; } = "";
     }
 
     private sealed class ExportHeading
@@ -1775,12 +1866,14 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         public bool IsEditor { get; set; }
         /// <summary>True for a class the editor gets as a plugin.</summary>
         public bool IsPlugin { get; set; }
+        /// <summary>The class reference made from the doc comments, as Godot's XML, or null.</summary>
+        public string? Documentation { get; set; }
         public int Depth { get; }
         public List<DiagnosticInfo> Diagnostics { get; }
 
         public bool Equals(ClassResult? other)
         {
-            if (other is null || FullName != other.FullName || Source != other.Source || RegisterCall != other.RegisterCall || Depth != other.Depth || IsEditor != other.IsEditor || IsPlugin != other.IsPlugin || Diagnostics.Count != other.Diagnostics.Count)
+            if (other is null || FullName != other.FullName || Source != other.Source || RegisterCall != other.RegisterCall || Depth != other.Depth || IsEditor != other.IsEditor || IsPlugin != other.IsPlugin || Documentation != other.Documentation || Diagnostics.Count != other.Diagnostics.Count)
             {
                 return false;
             }

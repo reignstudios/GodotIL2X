@@ -574,6 +574,31 @@ public static unsafe class ClassRegistrar
     }
 
     /// <summary>
+    /// Gives the editor the class reference of a C# class, in the XML form of Godot's own
+    /// class reference: the editor's help then shows what the doc comments of the class say.
+    /// Called by generated code, in the editor only.
+    /// </summary>
+    public static void LoadDocumentation(string xml)
+    {
+        int byteCount = System.Text.Encoding.UTF8.GetByteCount(xml);
+        byte* bytes = (byte*)NativeMemory.Alloc((nuint)byteCount + 1);
+        try
+        {
+            fixed (char* chars = xml)
+            {
+                System.Text.Encoding.UTF8.GetBytes(chars, xml.Length, bytes, byteCount);
+            }
+            bytes[byteCount] = 0;
+            // Godot copies what it reads.
+            Native.EditorHelpLoadXml(bytes, byteCount);
+        }
+        finally
+        {
+            NativeMemory.Free(bytes);
+        }
+    }
+
+    /// <summary>
     /// Takes the plugins out of the editor and the C# classes that derive from classes of the
     /// editor out of Godot, before the editor takes its own classes away.
     /// </summary>

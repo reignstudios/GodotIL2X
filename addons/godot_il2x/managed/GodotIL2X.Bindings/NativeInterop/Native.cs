@@ -93,6 +93,7 @@ internal static unsafe class Native
     public static delegate* unmanaged[Cdecl]<void*, GDExtensionMainLoopCallbacks*, void> RegisterMainLoopCallbacks;
     public static delegate* unmanaged[Cdecl]<void*, void> EditorAddPlugin;
     public static delegate* unmanaged[Cdecl]<void*, void> EditorRemovePlugin;
+    public static delegate* unmanaged[Cdecl]<byte*, long, void> EditorHelpLoadXml;
 
     public static void Load(void* getProcAddress, void* library)
     {
@@ -161,6 +162,7 @@ internal static unsafe class Native
         RegisterMainLoopCallbacks = (delegate* unmanaged[Cdecl]<void*, GDExtensionMainLoopCallbacks*, void>)Proc("register_main_loop_callbacks");
         EditorAddPlugin = (delegate* unmanaged[Cdecl]<void*, void>)Proc("editor_add_plugin");
         EditorRemovePlugin = (delegate* unmanaged[Cdecl]<void*, void>)Proc("editor_remove_plugin");
+        EditorHelpLoadXml = (delegate* unmanaged[Cdecl]<byte*, long, void>)Proc("editor_help_load_xml_from_utf8_chars_and_len");
     }
 
     /// <summary>
