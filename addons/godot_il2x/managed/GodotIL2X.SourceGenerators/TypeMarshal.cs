@@ -33,6 +33,8 @@ internal enum MarshalKind
     Callable,
     /// <summary>Godot.Signal.</summary>
     Signal,
+    /// <summary>Godot.Variant: any value. Godot passes the address of its Variant.</summary>
+    Variant,
 }
 
 /// <summary>
@@ -147,6 +149,10 @@ internal readonly struct TypeMarshal
             {
                 return new TypeMarshal(MarshalKind.Signal, name, 26, 0);
             }
+            else if (named.TypeKind == TypeKind.Struct && named.Name == "Variant")
+            {
+                return new TypeMarshal(MarshalKind.Variant, name, 0, 0);
+            }
             else if (named.TypeKind == TypeKind.Struct)
             {
                 int variantType = StructVariantType(named.Name);
@@ -231,6 +237,7 @@ internal readonly struct TypeMarshal
             case MarshalKind.PackedStringArray: return Helper + ".ReadPackedStringArray(" + address + ")";
             case MarshalKind.Callable: return Helper + ".ReadCallable(" + address + ")";
             case MarshalKind.Signal: return Helper + ".ReadSignal(" + address + ")";
+            case MarshalKind.Variant: return Helper + ".ReadVariant(" + address + ")";
             default: return "default";
         }
     }
@@ -258,6 +265,7 @@ internal readonly struct TypeMarshal
             case MarshalKind.PackedStringArray: return Helper + ".WritePackedStringArray(" + address + ", " + value + ");";
             case MarshalKind.Callable: return Helper + ".WriteCallable(" + address + ", " + value + ");";
             case MarshalKind.Signal: return Helper + ".WriteSignal(" + address + ", " + value + ");";
+            case MarshalKind.Variant: return Helper + ".WriteVariant(" + address + ", " + value + ");";
             default: return ";";
         }
     }

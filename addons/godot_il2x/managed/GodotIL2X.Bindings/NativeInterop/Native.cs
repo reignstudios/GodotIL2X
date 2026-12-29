@@ -81,6 +81,13 @@ internal static unsafe class Native
     public static delegate* unmanaged[Cdecl]<void*, void*, GDExtensionClassMethodInfo*, void> ClassdbRegisterExtensionClassMethod;
     public static delegate* unmanaged[Cdecl]<void*, void*, GDExtensionPropertyInfo*, void*, void*, void> ClassdbRegisterExtensionClassProperty;
     public static delegate* unmanaged[Cdecl]<void*, void*, void*, GDExtensionPropertyInfo*, long, void> ClassdbRegisterExtensionClassSignal;
+    /// <summary>void (library, const StringName *p_class_name, const String *p_group_name, const String *p_prefix)</summary>
+    public static delegate* unmanaged[Cdecl]<void*, void*, void*, void*, void> ClassdbRegisterExtensionClassPropertyGroup;
+    public static delegate* unmanaged[Cdecl]<void*, void*, void*, void*, void> ClassdbRegisterExtensionClassPropertySubgroup;
+    /// <summary>void (library, class name, enum name, constant name, value, is bitfield)</summary>
+    public static delegate* unmanaged[Cdecl]<void*, void*, void*, void*, long, byte, void> ClassdbRegisterExtensionClassIntegerConstant;
+    public static delegate* unmanaged[Cdecl]<nuint, byte, void*> MemAlloc2;
+    public static delegate* unmanaged[Cdecl]<void*, byte, void> MemFree2;
     public static delegate* unmanaged[Cdecl]<void*, void*, void> ClassdbUnregisterExtensionClass;
 
     public static delegate* unmanaged[Cdecl]<void*, GDExtensionMainLoopCallbacks*, void> RegisterMainLoopCallbacks;
@@ -143,6 +150,11 @@ internal static unsafe class Native
         ClassdbRegisterExtensionClassProperty = (delegate* unmanaged[Cdecl]<void*, void*, GDExtensionPropertyInfo*, void*, void*, void>)Proc("classdb_register_extension_class_property");
         ClassdbRegisterExtensionClassSignal = (delegate* unmanaged[Cdecl]<void*, void*, void*, GDExtensionPropertyInfo*, long, void>)Proc("classdb_register_extension_class_signal");
         ClassdbUnregisterExtensionClass = (delegate* unmanaged[Cdecl]<void*, void*, void>)Proc("classdb_unregister_extension_class");
+        ClassdbRegisterExtensionClassPropertyGroup = (delegate* unmanaged[Cdecl]<void*, void*, void*, void*, void>)Proc("classdb_register_extension_class_property_group");
+        ClassdbRegisterExtensionClassPropertySubgroup = (delegate* unmanaged[Cdecl]<void*, void*, void*, void*, void>)Proc("classdb_register_extension_class_property_subgroup");
+        ClassdbRegisterExtensionClassIntegerConstant = (delegate* unmanaged[Cdecl]<void*, void*, void*, void*, long, byte, void>)Proc("classdb_register_extension_class_integer_constant");
+        MemAlloc2 = (delegate* unmanaged[Cdecl]<nuint, byte, void*>)Proc("mem_alloc2");
+        MemFree2 = (delegate* unmanaged[Cdecl]<void*, byte, void>)Proc("mem_free2");
 
         RegisterMainLoopCallbacks = (delegate* unmanaged[Cdecl]<void*, GDExtensionMainLoopCallbacks*, void>)Proc("register_main_loop_callbacks");
     }

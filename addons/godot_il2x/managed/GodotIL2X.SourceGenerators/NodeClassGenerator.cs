@@ -44,7 +44,7 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
 
     private static readonly DiagnosticDescriptor s_exportType = new DiagnosticDescriptor(
         "GIL2X004", "Type of an exported member is not supported",
-        "'{0}' is not exported: the type '{1}' is not supported by [Export] yet",
+        "'{0}' is not exported: Godot has no value of the type '{1}'",
         "GodotIL2X", DiagnosticSeverity.Warning, true);
 
     private static readonly DiagnosticDescriptor s_exportShape = new DiagnosticDescriptor(
@@ -237,9 +237,10 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         }
 
         List<VirtualMethod> virtuals = FindVirtuals(type, diagnostics);
-        List<ExportedMember> exports = FindExports(type, unregisteredBases, diagnostics);
+        bool isTool = FindAttribute(type, "Godot.ToolAttribute") != null;
+        HashSet<string> taken = TakenNames(type);
+        List<ExportedMember> exports = FindExports(type, unregisteredBases, isTool, taken, diagnostics);
         List<SignalInfo> signals = FindSignals(type, diagnostics);
-        bool isTool = type.GetAttributes().Any(static attribute => attribute.AttributeClass?.ToDisplayString() == "Godot.ToolAttribute");
 
         string source = WriteClass(type, baseGodotName, isTool, hidesBaseRegister, virtuals, exports, signals);
         string registerCall = "global::" + fullName + ".GodotRegister();";
@@ -256,6 +257,25 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
             }
         }
         return true;
+    }
+
+    /// <summary>The attribute of that full name on a symbol, or null.</summary>
+    internal static AttributeData? FindAttribute(ISymbol symbol, string fullName)
+    {
+        foreach (AttributeData attribute in symbol.GetAttributes())
+        {
+            if (attribute.AttributeClass?.ToDisplayString() == fullName)
+            {
+                return attribute;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>True for a C# class (not of the bindings) that derives from a Godot class and is registered with Godot.</summary>
+    internal static bool IsRegisteredClass(INamedTypeSymbol type)
+    {
+        return !TypeMarshal.IsInBindings(type) && TypeMarshal.DerivesFromGodotObject(type) && IsRegistered(type);
     }
 
     /// <summary>True for a C# class (not of the bindings) that this generator registers, here or in another assembly.</summary>
@@ -353,27 +373,110 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         return virtuals;
     }
 
-    private static List<ExportedMember> FindExports(INamedTypeSymbol type, List<INamedTypeSymbol> unregisteredBases, List<DiagnosticInfo> diagnostics)
+    /// <summary>For comparing names whatever their style: "get_path" and "GetPath" are both "getpath".</summary>
+    internal static string Normalize(string name)
+    {
+        return name.Replace("_", "").ToLowerInvariant();
+    }
+
+    /// <summary>
+    /// The names the base classes use inside Godot already, where a class must not repeat
+    /// one: "m:" and a method, "p:" and a property, both normalized. For a class of the
+    /// engine these are its C# members, whose names are Godot's in another style.
+    /// </summary>
+    private static HashSet<string> TakenNames(INamedTypeSymbol type)
+    {
+        var taken = new HashSet<string>();
+        for (INamedTypeSymbol? ancestor = type.BaseType; ancestor != null; ancestor = ancestor.BaseType)
+        {
+            bool engine = TypeMarshal.IsInBindings(ancestor);
+            if (!engine && !IsRegistered(ancestor))
+            {
+                // Its members are registered as members of the class itself.
+                continue;
+            }
+            foreach (ISymbol member in ancestor.GetMembers())
+            {
+                if (engine)
+                {
+                    if (member is IMethodSymbol method && method.MethodKind == MethodKind.Ordinary && method.DeclaredAccessibility == Accessibility.Public)
+                    {
+                        taken.Add("m:" + Normalize(method.Name));
+                    }
+                    else if (member is IPropertySymbol && member.DeclaredAccessibility == Accessibility.Public)
+                    {
+                        taken.Add("p:" + Normalize(member.Name));
+                    }
+                }
+                else if (FindAttribute(member, "Godot.ExportAttribute") is AttributeData export)
+                {
+                    string name = GivenName(export) ?? GodotNaming.Member(member.Name);
+                    if (member is IMethodSymbol)
+                    {
+                        taken.Add("m:" + Normalize(name));
+                    }
+                    else
+                    {
+                        taken.Add("p:" + Normalize(name));
+                        taken.Add("m:" + Normalize("get_" + name));
+                        taken.Add("m:" + Normalize("set_" + name));
+                    }
+                }
+            }
+        }
+        return taken;
+    }
+
+    /// <summary>
+    /// The name of an accessor method of a property: the usual one, unless a base class has a
+    /// method of that name (a property "path" of a node: Node has get_path).
+    /// </summary>
+    private static string FreeMethodName(string name, HashSet<string> taken)
+    {
+        string candidate = name;
+        while (!taken.Add("m:" + Normalize(candidate)))
+        {
+            candidate += "_property";
+        }
+        return candidate;
+    }
+
+    private static List<ExportedMember> FindExports(INamedTypeSymbol type, List<INamedTypeSymbol> unregisteredBases, bool isTool, HashSet<string> taken, List<DiagnosticInfo> diagnostics)
     {
         var exports = new List<ExportedMember>();
+        var names = new HashSet<string>();
         // Base classes first, so that their properties come first in the inspector.
         var owners = new List<INamedTypeSymbol>(unregisteredBases);
         owners.Reverse();
         owners.Add(type);
 
+        // The headings ([ExportCategory], [ExportGroup], [ExportSubgroup]) that wait for the next exported member.
+        var headings = new List<ExportHeading>();
         foreach (INamedTypeSymbol owner in owners)
         {
             bool inherited = !SymbolEqualityComparer.Default.Equals(owner, type);
             foreach (ISymbol member in owner.GetMembers())
             {
-                if (!member.GetAttributes().Any(static attribute => attribute.AttributeClass?.ToDisplayString() == "Godot.ExportAttribute"))
+                AttributeData? export = FindAttribute(member, "Godot.ExportAttribute");
+                AttributeData? button = FindAttribute(member, "Godot.ExportToolButtonAttribute");
+                if (export == null && button == null)
                 {
                     continue;
                 }
                 Location? location = member.Locations.FirstOrDefault();
+                AddHeading(headings, member, "Godot.ExportCategoryAttribute", ExportHeading.Category);
+                AddHeading(headings, member, "Godot.ExportGroupAttribute", ExportHeading.Group);
+                AddHeading(headings, member, "Godot.ExportSubgroupAttribute", ExportHeading.Subgroup);
+
                 ITypeSymbol memberType;
+                bool hasSetter = true;
                 if (member is IFieldSymbol field)
                 {
+                    if (button != null)
+                    {
+                        diagnostics.Add(new DiagnosticInfo(s_exportShape, location, member.Name, "[ExportToolButton] belongs on a property with a getter"));
+                        continue;
+                    }
                     if (field.IsReadOnly || field.IsConst)
                     {
                         diagnostics.Add(new DiagnosticInfo(s_exportShape, location, member.Name, "a read-only field cannot be set by Godot"));
@@ -383,9 +486,10 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
                 }
                 else if (member is IPropertySymbol property)
                 {
-                    if (property.IsIndexer || property.GetMethod == null || property.SetMethod == null || property.SetMethod.IsInitOnly)
+                    hasSetter = property.SetMethod != null && !property.SetMethod.IsInitOnly;
+                    if (property.IsIndexer || property.GetMethod == null || (button == null && !hasSetter))
                     {
-                        diagnostics.Add(new DiagnosticInfo(s_exportShape, location, member.Name, "it needs both 'get' and 'set'"));
+                        diagnostics.Add(new DiagnosticInfo(s_exportShape, location, member.Name, button != null ? "it needs a 'get'" : "it needs both 'get' and 'set'"));
                         continue;
                     }
                     memberType = property.Type;
@@ -396,25 +500,110 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
                 }
                 if (member.IsStatic)
                 {
-                    diagnostics.Add(new DiagnosticInfo(s_exportShape, location, member.Name, "a static member belongs to no node"));
+                    diagnostics.Add(new DiagnosticInfo(s_exportShape, location, member.Name, "a static member belongs to no object"));
                     continue;
                 }
                 if (inherited && member.DeclaredAccessibility == Accessibility.Private)
                 {
-                    diagnostics.Add(new DiagnosticInfo(s_exportShape, location, member.Name, "it is private in a base class that is not itself a node class"));
+                    diagnostics.Add(new DiagnosticInfo(s_exportShape, location, member.Name, "it is private in a base class that is not itself a registered class"));
                     continue;
                 }
                 TypeMarshal marshal = TypeMarshal.For(memberType);
-                // Objects and typed collections need a class name and a hint in the registration, which is not written yet.
-                if (!marshal.IsSupported || marshal.Kind == MarshalKind.Object || marshal.IsGenericCollection)
+                if (!marshal.IsSupported)
                 {
                     diagnostics.Add(new DiagnosticInfo(s_exportType, location, member.Name, memberType.ToDisplayString()));
                     continue;
                 }
-                exports.Add(new ExportedMember(member.Name, ToSnakeCase(member.Name), marshal));
+                string godotName = GivenName(export ?? button!) ?? GodotNaming.Member(member.Name);
+                if (!names.Add(godotName))
+                {
+                    diagnostics.Add(new DiagnosticInfo(s_exportShape, location, member.Name, "another exported member has the name '" + godotName + "' inside Godot already"));
+                    continue;
+                }
+                if (taken.Contains("p:" + Normalize(godotName)))
+                {
+                    diagnostics.Add(new DiagnosticInfo(s_exportShape, location, member.Name, "a base class has a property '" + godotName + "' inside Godot already"));
+                    continue;
+                }
+
+                ValueShape shape = ValueShape.Of(memberType, true);
+                if (button != null)
+                {
+                    if (marshal.Kind != MarshalKind.Callable)
+                    {
+                        diagnostics.Add(new DiagnosticInfo(s_exportShape, location, member.Name, "[ExportToolButton] belongs on a property of the type Callable"));
+                        continue;
+                    }
+                    if (!isTool)
+                    {
+                        diagnostics.Add(new DiagnosticInfo(s_exportShape, location, member.Name, "a tool button runs code in the editor, so the class needs [Tool]"));
+                        continue;
+                    }
+                    string text = button.ConstructorArguments.Length > 0 && button.ConstructorArguments[0].Value is string given ? given : member.Name;
+                    string icon = "";
+                    foreach (KeyValuePair<string, TypedConstant> named in button.NamedArguments)
+                    {
+                        if (named.Key == "Icon" && named.Value.Value is string iconName)
+                        {
+                            icon = iconName;
+                        }
+                    }
+                    shape.Hint = ValueShape.HintToolButton;
+                    shape.HintString = icon.Length > 0 ? text + "," + icon : text;
+                    // Shown in the inspector, never stored.
+                    shape.Usage = ValueShape.UsageEditor;
+                    hasSetter = false;
+                }
+                else
+                {
+                    AttributeData attribute = export!;
+                    int hint = attribute.ConstructorArguments.Length > 0 ? (int)ValueShape.ToInt64(attribute.ConstructorArguments[0].Value) : 0;
+                    string hintString = attribute.ConstructorArguments.Length > 1 && attribute.ConstructorArguments[1].Value is string text ? text : "";
+                    shape.ApplyHint(memberType, hint, hintString);
+                    foreach (KeyValuePair<string, TypedConstant> named in attribute.NamedArguments)
+                    {
+                        if (named.Key == "Usage")
+                        {
+                            // What the type itself needs (any value, an enum of a class) stays.
+                            uint kept = shape.Usage & ~ValueShape.UsageDefault;
+                            shape.Usage = (uint)ValueShape.ToInt64(named.Value.Value) | kept;
+                        }
+                    }
+                }
+
+                var exported = new ExportedMember(member.Name, godotName, marshal, shape, hasSetter);
+                exported.Getter = FreeMethodName("get_" + godotName, taken);
+                exported.Setter = FreeMethodName("set_" + godotName, taken);
+                exported.Headings.AddRange(headings);
+                headings.Clear();
+                exports.Add(exported);
             }
         }
         return exports;
+    }
+
+    /// <summary>The name an attribute gives its member inside Godot (<c>Name = "..."</c>), or null for the usual one.</summary>
+    internal static string? GivenName(AttributeData attribute)
+    {
+        foreach (KeyValuePair<string, TypedConstant> named in attribute.NamedArguments)
+        {
+            if (named.Key == "Name" && named.Value.Value is string name && name.Length > 0)
+            {
+                return name;
+            }
+        }
+        return null;
+    }
+
+    private static void AddHeading(List<ExportHeading> headings, ISymbol member, string attributeName, int kind)
+    {
+        AttributeData? attribute = FindAttribute(member, attributeName);
+        if (attribute == null || attribute.ConstructorArguments.Length == 0 || attribute.ConstructorArguments[0].Value is not string name)
+        {
+            return;
+        }
+        string prefix = attribute.ConstructorArguments.Length > 1 && attribute.ConstructorArguments[1].Value is string given ? given : "";
+        headings.Add(new ExportHeading(kind, name, prefix));
     }
 
     /// <summary>The delegates of the class that carry [Signal].</summary>
@@ -465,20 +654,20 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
                 {
                     className = GodotClassOf(parameter.Type);
                 }
-                parameters.Add(new SignalParameter(parameter.Name, ToSnakeCase(parameter.Name), typeName, isVariant ? 0 : marshal.VariantType, className, isVariant));
+                parameters.Add(new SignalParameter(parameter.Name, GodotNaming.Member(parameter.Name), typeName, isVariant ? 0 : marshal.VariantType, className, isVariant));
             }
             if (unsupported != null)
             {
                 diagnostics.Add(new DiagnosticInfo(s_signalShape, location, nested.Name, "the type '" + unsupported + "' cannot be an argument of a signal"));
                 continue;
             }
-            signals.Add(new SignalInfo(name, ToSnakeCase(name), nested.Name, parameters));
+            signals.Add(new SignalInfo(name, GodotNaming.Member(name), nested.Name, parameters));
         }
         return signals;
     }
 
     /// <summary>The name inside Godot of the class of an object: the nearest class Godot knows.</summary>
-    private static string? GodotClassOf(ITypeSymbol type)
+    internal static string? GodotClassOf(ITypeSymbol type)
     {
         for (INamedTypeSymbol? current = type as INamedTypeSymbol; current != null; current = current.BaseType)
         {
@@ -492,32 +681,6 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
             }
         }
         return null;
-    }
-
-    /// <summary>"MaxSpeed" to "max_speed", "HTTPPort" to "http_port", "_speed" to "speed".</summary>
-    internal static string ToSnakeCase(string name)
-    {
-        name = name.TrimStart('_');
-        var text = new StringBuilder();
-        for (int i = 0; i < name.Length; i++)
-        {
-            char c = name[i];
-            if (char.IsUpper(c))
-            {
-                bool afterLowerOrDigit = i > 0 && (char.IsLower(name[i - 1]) || char.IsDigit(name[i - 1]));
-                bool endOfAcronym = i > 0 && char.IsUpper(name[i - 1]) && i + 1 < name.Length && char.IsLower(name[i + 1]);
-                if (afterLowerOrDigit || endOfAcronym)
-                {
-                    text.Append('_');
-                }
-                text.Append(char.ToLowerInvariant(c));
-            }
-            else
-            {
-                text.Append(c);
-            }
-        }
-        return text.ToString();
     }
 
     private static string WriteClass(INamedTypeSymbol type, string baseGodotName, bool isTool, bool hidesBaseRegister, List<VirtualMethod> virtuals, List<ExportedMember> exports, List<SignalInfo> signals)
@@ -567,10 +730,25 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         for (int i = 0; i < exports.Count; i++)
         {
             ExportedMember export = exports[i];
+            foreach (ExportHeading heading in export.Headings)
+            {
+                switch (heading.Kind)
+                {
+                    case ExportHeading.Category:
+                        text.Append(body).Append(Registrar).Append(".AddPropertyCategory(s_godotClassInfo, ").Append(Literal(heading.Name)).AppendLine(");");
+                        break;
+                    case ExportHeading.Group:
+                        text.Append(body).Append(Registrar).Append(".AddPropertyGroup(s_godotClassInfo, ").Append(Literal(heading.Name)).Append(", ").Append(Literal(heading.Prefix)).AppendLine(");");
+                        break;
+                    default:
+                        text.Append(body).Append(Registrar).Append(".AddPropertySubgroup(s_godotClassInfo, ").Append(Literal(heading.Name)).Append(", ").Append(Literal(heading.Prefix)).AppendLine(");");
+                        break;
+                }
+            }
             text.Append(body).Append("// ").Append(export.Marshal.TypeName).Append(' ').AppendLine(export.Name);
-            text.Append(body).Append(Registrar).Append(".AddProperty(s_godotClassInfo, ").Append(Literal(export.GodotName)).Append(", ")
-                .Append(export.Marshal.VariantType).Append(", ").Append(export.Marshal.Metadata).Append(", ")
-                .Append(i * 2).Append(", ").Append(i * 2 + 1).AppendLine(");");
+            text.Append(body).Append(Registrar).Append(".AddProperty(s_godotClassInfo, ").Append(export.Shape.Expression(export.GodotName)).Append(", ")
+                .Append(Literal(export.Getter)).Append(", ").Append(Literal(export.Setter)).Append(", ")
+                .Append(i * 2).Append(", ").Append(export.HasSetter ? i * 2 + 1 : -1).AppendLine(");");
         }
         foreach (SignalInfo signal in signals)
         {
@@ -650,10 +828,14 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
             for (int i = 0; i < exports.Count; i++)
             {
                 ExportedMember export = exports[i];
-                text.Append(caseIndent).Append("case ").Append(i * 2).Append(": // get_").AppendLine(export.GodotName);
+                text.Append(caseIndent).Append("case ").Append(i * 2).Append(": // ").AppendLine(export.Getter);
                 text.Append(statement).AppendLine(export.Marshal.Write("result", "self." + export.Name));
                 text.Append(statement).AppendLine("break;");
-                text.Append(caseIndent).Append("case ").Append(i * 2 + 1).Append(": // set_").AppendLine(export.GodotName);
+                if (!export.HasSetter)
+                {
+                    continue;
+                }
+                text.Append(caseIndent).Append("case ").Append(i * 2 + 1).Append(": // ").AppendLine(export.Setter);
                 text.Append(statement).Append("self.").Append(export.Name).Append(" = ").Append(export.Marshal.Read("arguments[0]")).AppendLine(";");
                 text.Append(statement).AppendLine("break;");
             }
@@ -806,16 +988,44 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
 
     private sealed class ExportedMember
     {
-        public ExportedMember(string name, string godotName, TypeMarshal marshal)
+        public ExportedMember(string name, string godotName, TypeMarshal marshal, ValueShape shape, bool hasSetter)
         {
             Name = name;
             GodotName = godotName;
             Marshal = marshal;
+            Shape = shape;
+            HasSetter = hasSetter;
         }
 
         public string Name { get; }
         public string GodotName { get; }
+        /// <summary>The names of the accessor methods inside Godot.</summary>
+        public string Getter { get; set; } = "";
+        public string Setter { get; set; } = "";
         public TypeMarshal Marshal { get; }
+        /// <summary>The type, hint and usage Godot is told.</summary>
+        public ValueShape Shape { get; }
+        public bool HasSetter { get; }
+        /// <summary>The categories, groups and subgroups that start at this member.</summary>
+        public List<ExportHeading> Headings { get; } = new List<ExportHeading>();
+    }
+
+    private sealed class ExportHeading
+    {
+        public const int Category = 0;
+        public const int Group = 1;
+        public const int Subgroup = 2;
+
+        public ExportHeading(int kind, string name, string prefix)
+        {
+            Kind = kind;
+            Name = name;
+            Prefix = prefix;
+        }
+
+        public int Kind { get; }
+        public string Name { get; }
+        public string Prefix { get; }
     }
 
     private readonly struct DiagnosticInfo

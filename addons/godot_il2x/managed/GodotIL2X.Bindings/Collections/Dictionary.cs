@@ -43,13 +43,13 @@ public sealed unsafe class Dictionary : IDictionary<Variant, Variant>, IReadOnly
     /// <summary>A new, empty dictionary.</summary>
     public Dictionary()
     {
-        _native = Marshalling.NewBuiltin(Type);
+        _native = BuiltinHandles.Add(Type, Marshalling.NewBuiltin(Type));
     }
 
     /// <summary>Takes over a value Godot returned, with the reference it came with.</summary>
     internal Dictionary(nint native)
     {
-        _native = native;
+        _native = BuiltinHandles.Add(Type, native);
     }
 
     /// <summary>The value to hand to Godot. Keep this object alive (GC.KeepAlive) until the call returned.</summary>
@@ -81,7 +81,7 @@ public sealed unsafe class Dictionary : IDictionary<Variant, Variant>, IReadOnly
         {
             if (ExtensionMain.IsMainThread)
             {
-                Marshalling.Destroy(Type, &native);
+                BuiltinHandles.Release(Type, native);
             }
             else
             {

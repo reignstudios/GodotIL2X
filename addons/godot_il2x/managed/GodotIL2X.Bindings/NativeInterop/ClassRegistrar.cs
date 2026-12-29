@@ -27,9 +27,12 @@ public static unsafe class ClassRegistrar
     // GDExtensionClassMethodFlags
     private const uint MethodFlagNormal = 1;
     private const uint MethodFlagConst = 4;
+    private const uint MethodFlagStatic = 32;
 
-    // PropertyUsageFlags: stored in the scene and shown in the inspector.
-    private const uint PropertyUsageDefault = 6;
+    // PropertyUsageFlags
+    private const uint PropertyUsageDefault = ValueInfo.UsageDefault;
+    private const uint UsageClassIsEnum = 65536;
+    private const uint UsageClassIsBitfield = 512;
 
     // A method or virtual is identified to Godot by (class number, method number) packed into a pointer.
     private const int MemberBits = 20;
@@ -197,65 +200,189 @@ public static unsafe class ClassRegistrar
     }
 
     /// <summary>
-    /// Registers a property with its getter and setter methods (<c>get_name</c>, <c>set_name</c>).
+    /// Registers a property with its getter and setter methods.
     /// </summary>
-    /// <param name="name">The property's Godot name, in snake_case.</param>
-    /// <param name="variantType">The Variant type number of the value.</param>
-    /// <param name="metadata">GDExtensionClassMethodArgumentMetadata: the exact number type, or 0.</param>
+    /// <param name="property">The property as Godot sees it: its name in snake_case, type, hint and usage.</param>
+    /// <param name="getter">The name of the getter method inside Godot, usually <c>get_name</c>.</param>
+    /// <param name="setter">The name of the setter method inside Godot, usually <c>set_name</c>.</param>
     /// <param name="getterIndex">The number <c>callMethod</c> knows the getter by.</param>
-    /// <param name="setterIndex">The number <c>callMethod</c> knows the setter by.</param>
-    public static void AddProperty(ClassInfo classInfo, string name, int variantType, int metadata, int getterIndex, int setterIndex)
+    /// <param name="setterIndex">The number <c>callMethod</c> knows the setter by, or -1 for a property that is only read.</param>
+    public static void AddProperty(ClassInfo classInfo, ValueInfo property, string getter, string setter, int getterIndex, int setterIndex)
     {
+        // The accessors carry the type only: a hint belongs to the property.
+        var value = new ValueInfo("value", property.Type, property.Metadata, property.ClassName, 0, "", ValueInfo.UsageDefault | (property.Usage & (ValueInfo.UsageNilIsVariant | UsageClassIsEnum | UsageClassIsBitfield)));
+        RegisterMethod(classInfo, getter, getterIndex, MethodFlagNormal | MethodFlagConst, true, value, System.Array.Empty<ValueInfo>(), System.Array.Empty<Variant>());
+        if (setterIndex >= 0)
+        {
+            RegisterMethod(classInfo, setter, setterIndex, MethodFlagNormal, false, default, new[] { value }, System.Array.Empty<Variant>());
+        }
+
         nint className = classInfo.NativeName;
-        nint propertyName = Marshalling.NewStringName(name);
-        nint getterName = Marshalling.NewStringName("get_" + name);
-        nint setterName = Marshalling.NewStringName("set_" + name);
-        nint valueName = Marshalling.NewStringName("value");
-        nint noName = 0;
-        nint noHint = 0;
-
-        GDExtensionPropertyInfo value;
-        value.Type = variantType;
-        value.Name = &valueName;
-        value.ClassName = &noName;
-        value.Hint = 0;
-        value.HintString = &noHint;
-        value.Usage = PropertyUsageDefault;
-
-        // The getter.
-        SetSignature(classInfo, getterIndex, new MethodSignature { ArgumentTypes = new int[0], HasReturn = true, ReturnType = variantType });
-        GDExtensionClassMethodInfo getter = default;
-        getter.Name = &getterName;
-        getter.MethodUserdata = Pack(classInfo, getterIndex);
-        getter.CallFunc = &MethodCall;
-        getter.PtrcallFunc = &MethodPtrCall;
-        getter.MethodFlags = MethodFlagNormal | MethodFlagConst;
-        getter.HasReturnValue = 1;
-        getter.ReturnValueInfo = &value;
-        getter.ReturnValueMetadata = metadata;
-        Native.ClassdbRegisterExtensionClassMethod(Native.Library, &className, &getter);
-
-        // The setter.
-        SetSignature(classInfo, setterIndex, new MethodSignature { ArgumentTypes = new[] { variantType }, HasReturn = false });
-        GDExtensionClassMethodInfo setter = default;
-        setter.Name = &setterName;
-        setter.MethodUserdata = Pack(classInfo, setterIndex);
-        setter.CallFunc = &MethodCall;
-        setter.PtrcallFunc = &MethodPtrCall;
-        setter.MethodFlags = MethodFlagNormal;
-        setter.ArgumentCount = 1;
-        setter.ArgumentsInfo = &value;
-        setter.ArgumentsMetadata = &metadata;
-        Native.ClassdbRegisterExtensionClassMethod(Native.Library, &className, &setter);
-
-        // The property itself.
-        value.Name = &propertyName;
-        Native.ClassdbRegisterExtensionClassProperty(Native.Library, &className, &value, &setterName, &getterName);
-
-        Marshalling.DestroyStringName(propertyName);
+        nint getterName = Marshalling.NewStringName(getter);
+        nint setterName = setterIndex >= 0 ? Marshalling.NewStringName(setter) : Marshalling.NewStringName("");
+        GDExtensionPropertyInfo native;
+        nint* strings = stackalloc nint[3];
+        FillInfo(&native, strings, property);
+        Native.ClassdbRegisterExtensionClassProperty(Native.Library, &className, &native, &setterName, &getterName);
+        FreeInfo(strings);
         Marshalling.DestroyStringName(getterName);
         Marshalling.DestroyStringName(setterName);
-        Marshalling.DestroyStringName(valueName);
+    }
+
+    /// <summary>Starts a group in the inspector: the properties registered after it belong to it.</summary>
+    public static void AddPropertyGroup(ClassInfo classInfo, string name, string prefix)
+    {
+        nint className = classInfo.NativeName;
+        nint nativeName = Marshalling.NewString(name);
+        nint nativePrefix = Marshalling.NewString(prefix);
+        Native.ClassdbRegisterExtensionClassPropertyGroup(Native.Library, &className, &nativeName, &nativePrefix);
+        Marshalling.DestroyString(nativeName);
+        Marshalling.DestroyString(nativePrefix);
+    }
+
+    /// <summary>Starts a subgroup inside the current group of the inspector.</summary>
+    public static void AddPropertySubgroup(ClassInfo classInfo, string name, string prefix)
+    {
+        nint className = classInfo.NativeName;
+        nint nativeName = Marshalling.NewString(name);
+        nint nativePrefix = Marshalling.NewString(prefix);
+        Native.ClassdbRegisterExtensionClassPropertySubgroup(Native.Library, &className, &nativeName, &nativePrefix);
+        Marshalling.DestroyString(nativeName);
+        Marshalling.DestroyString(nativePrefix);
+    }
+
+    /// <summary>
+    /// Starts a category in the inspector. Godot's interface has groups and subgroups only, so
+    /// the category is an entry of the property list that has no value: reading it by name gives nothing.
+    /// </summary>
+    public static void AddPropertyCategory(ClassInfo classInfo, string name)
+    {
+        const uint PropertyUsageCategory = 128;
+        nint className = classInfo.NativeName;
+        nint none = Marshalling.NewStringName("");
+        GDExtensionPropertyInfo native;
+        nint* strings = stackalloc nint[3];
+        FillInfo(&native, strings, new ValueInfo(name, 0, 0, "", 0, "", PropertyUsageCategory));
+        Native.ClassdbRegisterExtensionClassProperty(Native.Library, &className, &native, &none, &none);
+        FreeInfo(strings);
+        Marshalling.DestroyStringName(none);
+    }
+
+    /// <summary>
+    /// Registers a method that scripts and the editor can call.
+    /// </summary>
+    /// <param name="name">The method's Godot name, in snake_case.</param>
+    /// <param name="index">The number <c>callMethod</c> knows the method by.</param>
+    /// <param name="isStatic">True for a method that needs no object.</param>
+    /// <param name="hasReturn">False for a method that returns nothing.</param>
+    /// <param name="returns">The result, when there is one.</param>
+    /// <param name="arguments">The arguments, in order.</param>
+    /// <param name="defaults">The values of the last arguments that a caller may leave out.</param>
+    public static void AddMethod(ClassInfo classInfo, string name, int index, bool isStatic, bool hasReturn, ValueInfo returns, ValueInfo[] arguments, Variant[] defaults)
+    {
+        RegisterMethod(classInfo, name, index, isStatic ? MethodFlagNormal | MethodFlagStatic : MethodFlagNormal, hasReturn, returns, arguments, defaults);
+    }
+
+    /// <summary>
+    /// Gives a C# class a constant that scripts see (<c>MyNode.MAX_SPEED</c>). With
+    /// <paramref name="enumName"/> it is a value of that enum of the class (<c>MyNode.State.IDLE</c>).
+    /// Godot's class constants are integers.
+    /// </summary>
+    public static void AddConstant(ClassInfo classInfo, string enumName, string name, long value, bool isBitfield)
+    {
+        nint className = classInfo.NativeName;
+        nint nativeEnum = Marshalling.NewStringName(enumName);
+        nint nativeName = Marshalling.NewStringName(name);
+        Native.ClassdbRegisterExtensionClassIntegerConstant(Native.Library, &className, &nativeEnum, &nativeName, value, (byte)(isBitfield ? 1 : 0));
+        Marshalling.DestroyStringName(nativeEnum);
+        Marshalling.DestroyStringName(nativeName);
+    }
+
+    private static void RegisterMethod(ClassInfo classInfo, string name, int index, uint flags, bool hasReturn, ValueInfo returns, ValueInfo[] arguments, Variant[] defaults)
+    {
+        int count = arguments.Length;
+        var signature = new MethodSignature();
+        signature.ArgumentTypes = new int[count];
+        signature.HasReturn = hasReturn;
+        signature.ReturnType = hasReturn ? returns.Type : 0;
+        signature.IsStatic = (flags & MethodFlagStatic) != 0;
+        signature.Defaults = defaults;
+        SetSignature(classInfo, index, signature);
+
+        nint className = classInfo.NativeName;
+        nint methodName = Marshalling.NewStringName(name);
+        nint* strings = stackalloc nint[(count + 1) * 3];
+        GDExtensionPropertyInfo* infos = stackalloc GDExtensionPropertyInfo[count + 1];
+        int* metadata = stackalloc int[count + 1];
+        for (int i = 0; i < count; i++)
+        {
+            signature.ArgumentTypes[i] = arguments[i].Type;
+            FillInfo(&infos[i], &strings[i * 3], arguments[i]);
+            metadata[i] = arguments[i].Metadata;
+        }
+        GDExtensionPropertyInfo returnInfo = default;
+        if (hasReturn)
+        {
+            FillInfo(&returnInfo, &strings[count * 3], returns);
+        }
+        NativeVariant* nativeDefaults = stackalloc NativeVariant[defaults.Length + 1];
+        void** defaultPointers = stackalloc void*[defaults.Length + 1];
+        for (int i = 0; i < defaults.Length; i++)
+        {
+            defaults[i].ToNative(&nativeDefaults[i]);
+            defaultPointers[i] = &nativeDefaults[i];
+        }
+
+        GDExtensionClassMethodInfo method = default;
+        method.Name = &methodName;
+        method.MethodUserdata = Pack(classInfo, index);
+        method.CallFunc = &MethodCall;
+        method.PtrcallFunc = &MethodPtrCall;
+        method.MethodFlags = flags;
+        method.HasReturnValue = (byte)(hasReturn ? 1 : 0);
+        method.ReturnValueInfo = hasReturn ? &returnInfo : null;
+        method.ReturnValueMetadata = hasReturn ? returns.Metadata : 0;
+        method.ArgumentCount = (uint)count;
+        method.ArgumentsInfo = infos;
+        method.ArgumentsMetadata = metadata;
+        method.DefaultArgumentCount = (uint)defaults.Length;
+        method.DefaultArguments = defaultPointers;
+        Native.ClassdbRegisterExtensionClassMethod(Native.Library, &className, &method);
+
+        for (int i = 0; i < defaults.Length; i++)
+        {
+            Native.VariantDestroy(&nativeDefaults[i]);
+        }
+        for (int i = 0; i < count; i++)
+        {
+            FreeInfo(&strings[i * 3]);
+        }
+        if (hasReturn)
+        {
+            FreeInfo(&strings[count * 3]);
+        }
+        Marshalling.DestroyStringName(methodName);
+    }
+
+    /// <summary>Writes a <see cref="ValueInfo"/> as Godot's struct. <paramref name="strings"/> has room for the three names it points to.</summary>
+    private static void FillInfo(GDExtensionPropertyInfo* destination, nint* strings, ValueInfo value)
+    {
+        strings[0] = Marshalling.NewStringName(value.Name);
+        strings[1] = Marshalling.NewStringName(value.ClassName);
+        strings[2] = Marshalling.NewString(value.HintString);
+        destination->Type = value.Type;
+        destination->Name = &strings[0];
+        destination->ClassName = &strings[1];
+        destination->Hint = (uint)value.Hint;
+        destination->HintString = &strings[2];
+        destination->Usage = value.Usage;
+    }
+
+    private static void FreeInfo(nint* strings)
+    {
+        Marshalling.DestroyStringName(strings[0]);
+        Marshalling.DestroyStringName(strings[1]);
+        Marshalling.DestroyString(strings[2]);
     }
 
     /// <summary>
@@ -436,18 +563,20 @@ public static unsafe class ClassRegistrar
         try
         {
             ClassInfo info = Unpack(methodUserdata, out int index);
-            info.CallMethod!(InstanceOf(instance), index, arguments, result);
+            // A static method is called without an object.
+            info.CallMethod!(instance == null ? null! : InstanceOf(instance), index, arguments, result);
         }
         catch (Exception exception)
         {
-            ErrorReporting.Report(exception, "a method of a C# node");
+            ErrorReporting.Report(exception, "a method of a C# class");
         }
     }
 
     /// <summary>
     /// A registered method, called with Variants (from GDScript, the inspector,
     /// a scene file). The Variants are turned into typed values and the same
-    /// typed dispatch as for a ptrcall does the work.
+    /// typed dispatch as for a ptrcall does the work. Arguments the caller left
+    /// out get their default values here: Godot passes on what it was given.
     /// </summary>
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static void MethodCall(void* methodUserdata, void* instance, void** arguments, long argumentCount, void* result, GDExtensionCallError* error)
@@ -457,69 +586,119 @@ public static unsafe class ClassRegistrar
             ClassInfo info = Unpack(methodUserdata, out int index);
             MethodSignature signature = info.Methods![index]!;
             int[] types = signature.ArgumentTypes;
+            Variant[] defaults = signature.Defaults;
+            int required = types.Length - defaults.Length;
 
-            if (argumentCount != types.Length)
+            if (argumentCount > types.Length)
             {
-                error->Error = argumentCount < types.Length ? CallErrorTooFewArguments : CallErrorTooManyArguments;
+                error->Error = CallErrorTooManyArguments;
                 error->Expected = types.Length;
                 return;
             }
-
-            ValueSlot* values = stackalloc ValueSlot[types.Length + 1];
-            void** pointers = stackalloc void*[types.Length + 1];
-            int converted = 0;
-            bool valid = true;
-            for (int i = 0; i < types.Length; i++)
+            if (argumentCount < required)
             {
-                int actual = Native.VariantGetType(arguments[i]);
-                if (actual != types[i] && Native.VariantCanConvertStrict(actual, types[i]) == 0)
-                {
-                    error->Error = CallErrorInvalidArgument;
-                    error->Argument = i;
-                    error->Expected = types[i];
-                    valid = false;
-                    break;
-                }
-                values[i] = default;
-                Marshalling.VariantToType(types[i])(&values[i], arguments[i]);
-                pointers[i] = &values[i];
-                converted++;
+                error->Error = CallErrorTooFewArguments;
+                error->Expected = required;
+                return;
             }
 
+            GodotObject target = signature.IsStatic ? null! : InstanceOf(instance);
+            ValueSlot* values = stackalloc ValueSlot[types.Length + 1];
+            void** pointers = stackalloc void*[types.Length + 1];
+            NativeVariant* missing = stackalloc NativeVariant[defaults.Length + 1];
+            int madeDefaults = 0;
+            int processed = 0;
+            bool valid = true;
             try
             {
+                for (int i = 0; i < types.Length; i++)
+                {
+                    void* source;
+                    if (i < argumentCount)
+                    {
+                        source = arguments[i];
+                    }
+                    else
+                    {
+                        defaults[i - required].ToNative(&missing[madeDefaults]);
+                        source = &missing[madeDefaults];
+                        madeDefaults++;
+                    }
+                    if (types[i] == 0)
+                    {
+                        // Any value: the Variant itself.
+                        pointers[i] = source;
+                        processed++;
+                        continue;
+                    }
+                    int actual = Native.VariantGetType(source);
+                    if (actual != types[i] && Native.VariantCanConvertStrict(actual, types[i]) == 0)
+                    {
+                        error->Error = CallErrorInvalidArgument;
+                        error->Argument = i;
+                        error->Expected = types[i];
+                        valid = false;
+                        break;
+                    }
+                    values[i] = default;
+                    Marshalling.VariantToType(types[i])(&values[i], source);
+                    pointers[i] = &values[i];
+                    processed++;
+                }
+
                 if (valid)
                 {
-                    ValueSlot returned = default;
-                    try
+                    if (!signature.HasReturn)
                     {
-                        info.CallMethod!(InstanceOf(instance), index, pointers, &returned);
-                        if (signature.HasReturn)
+                        info.CallMethod!(target, index, pointers, null);
+                    }
+                    else if (signature.ReturnType == 0)
+                    {
+                        // Any value: written straight into the Variant Godot gave for the result.
+                        info.CallMethod!(target, index, pointers, result);
+                    }
+                    else
+                    {
+                        ValueSlot returned = default;
+                        try
                         {
+                            info.CallMethod!(target, index, pointers, &returned);
                             Marshalling.VariantFromType(signature.ReturnType)(result, &returned);
                         }
-                        error->Error = CallOk;
-                    }
-                    finally
-                    {
-                        if (signature.HasReturn)
+                        finally
                         {
-                            Marshalling.Destroy(signature.ReturnType, &returned);
+                            if (signature.ReturnType == Marshalling.TypeObject)
+                            {
+                                // The typed result holds a reference of a reference counted object; the Variant took its own.
+                                GodotObject.ReleaseResultReference(*(void**)&returned);
+                            }
+                            else
+                            {
+                                Marshalling.Destroy(signature.ReturnType, &returned);
+                            }
                         }
                     }
+                    error->Error = CallOk;
                 }
             }
             finally
             {
-                for (int i = 0; i < converted; i++)
+                for (int i = 0; i < processed; i++)
                 {
-                    Marshalling.Destroy(types[i], &values[i]);
+                    if (types[i] != 0 && types[i] != Marshalling.TypeObject)
+                    {
+                        Marshalling.Destroy(types[i], &values[i]);
+                    }
+                }
+                for (int i = 0; i < madeDefaults; i++)
+                {
+                    Native.VariantDestroy(&missing[i]);
                 }
             }
         }
         catch (Exception exception)
         {
-            ErrorReporting.Report(exception, "a method of a C# node");
+            ErrorReporting.Report(exception, "a method of a C# class");
             error->Error = CallErrorInvalidMethod;
         }
     }

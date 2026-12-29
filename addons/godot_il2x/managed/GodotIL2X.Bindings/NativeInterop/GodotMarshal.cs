@@ -112,6 +112,16 @@ public static unsafe class GodotMarshal
         *(NativeCallable*)destination = signal;
     }
 
+    /// <summary>The Variant at <paramref name="source"/>.</summary>
+    public static Variant ReadVariant(void* source) => Variant.FromNative(source);
+
+    /// <summary>Replaces the Variant at <paramref name="destination"/>.</summary>
+    public static void WriteVariant(void* destination, Variant value)
+    {
+        Native.VariantDestroy(destination);
+        value.ToNative(destination);
+    }
+
     private static void WriteHandle(int type, void* destination, nint value)
     {
         // The place may hold nothing yet (all zero), which Godot's destructor of a Dictionary does not accept.

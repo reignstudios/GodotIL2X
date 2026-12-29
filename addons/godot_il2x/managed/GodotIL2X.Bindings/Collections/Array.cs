@@ -52,7 +52,7 @@ public sealed unsafe class Array : IList<Variant>, IReadOnlyList<Variant>, IColl
     /// <summary>A new, empty array.</summary>
     public Array()
     {
-        _native = Marshalling.NewBuiltin(Type);
+        _native = BuiltinHandles.Add(Type, Marshalling.NewBuiltin(Type));
     }
 
     /// <summary>A new array with the elements of a collection.</summary>
@@ -87,7 +87,7 @@ public sealed unsafe class Array : IList<Variant>, IReadOnlyList<Variant>, IColl
     /// <summary>Takes over a value Godot returned, with the reference it came with.</summary>
     internal Array(nint native)
     {
-        _native = native;
+        _native = BuiltinHandles.Add(Type, native);
     }
 
     /// <summary>The value to hand to Godot. Keep this object alive (GC.KeepAlive) until the call returned.</summary>
@@ -119,7 +119,7 @@ public sealed unsafe class Array : IList<Variant>, IReadOnlyList<Variant>, IColl
         {
             if (ExtensionMain.IsMainThread)
             {
-                Marshalling.Destroy(Type, &native);
+                BuiltinHandles.Release(Type, native);
             }
             else
             {

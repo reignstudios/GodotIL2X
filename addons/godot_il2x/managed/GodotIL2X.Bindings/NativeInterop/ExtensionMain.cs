@@ -129,6 +129,7 @@ public static unsafe class ExtensionMain
             {
                 ReleaseQueue.Close();
                 NativeVariantOwner.ReleaseAll();
+                BuiltinHandles.ReleaseAll();
                 GodotObject.ReleaseAllTies();
                 ClassRegistrar.Shutdown();
             }

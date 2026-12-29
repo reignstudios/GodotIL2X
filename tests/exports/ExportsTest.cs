@@ -60,6 +60,8 @@ public partial class ExportsTest : TestCase
         Variant made = observer.Call("make", "ExportSample");
         Check("instantiated_by_godot", made.AsGodotObject() is ExportSample sample && sample.Count == 3 && sample.GetClass() == "ExportSample");
         made.AsGodotObject()!.Free();
+
+        Guard(RunEverything);
     }
 
     private static bool SetWorks(ExportSample sample)

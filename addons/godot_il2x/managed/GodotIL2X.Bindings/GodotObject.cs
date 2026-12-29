@@ -313,6 +313,27 @@ public unsafe partial class GodotObject : IDisposable
         handle.Free();
     }
 
+    /// <summary>
+    /// Gives back the reference that the typed result of a method held (see
+    /// <see cref="GodotMarshal.WriteObject"/>) once the result was copied into a Variant.
+    /// </summary>
+    internal static void ReleaseResultReference(void* nativePtr)
+    {
+        if (nativePtr == null)
+        {
+            return;
+        }
+        bool isRefCounted;
+        lock (s_tiesLock)
+        {
+            s_ties.TryGetValue((nint)nativePtr, out isRefCounted);
+        }
+        if (isRefCounted)
+        {
+            Unreference(nativePtr);
+        }
+    }
+
     /// <summary>The C# instance behind the pointer given to object_set_instance.</summary>
     internal static GodotObject? FromInstanceHandle(void* instance)
     {

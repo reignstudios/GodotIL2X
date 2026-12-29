@@ -69,10 +69,16 @@ public sealed class ClassInfo
     internal List<nint>? OwnedNames;
 }
 
-/// <summary>Argument and return types of a registered method, as Variant type numbers.</summary>
+/// <summary>
+/// Argument and return types of a registered method, as Variant type numbers.
+/// The number 0 stands for "any value": the Variant itself is passed.
+/// </summary>
 internal sealed class MethodSignature
 {
     public int[] ArgumentTypes = null!;
     public bool HasReturn;
     public int ReturnType;
+    public bool IsStatic;
+    /// <summary>The values of the last arguments when a caller leaves them out.</summary>
+    public Variant[] Defaults = System.Array.Empty<Variant>();
 }

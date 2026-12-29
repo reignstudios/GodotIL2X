@@ -116,8 +116,7 @@ internal static unsafe class ReleaseQueue
                 default:
                     if (entry.Kind >= KindBuiltin)
                     {
-                        nint value = (nint)entry.Value;
-                        Marshalling.Destroy(entry.Kind - KindBuiltin, &value);
+                        BuiltinHandles.Release(entry.Kind - KindBuiltin, (nint)entry.Value);
                     }
                     break;
             }
