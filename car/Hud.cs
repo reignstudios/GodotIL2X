@@ -36,6 +36,15 @@ public partial class Hud : Label
         if (_car != null && IsInstanceValid(_car))
         {
             text += "\n" + ((int)Mathf.Round(Mathf.Abs(_car.Speed) * 3.6f)).ToString() + " km/h";
+            // What was set in the inspector, when it is not the plain car.
+            if (_car.Tuning != null && _car.Tuning.Label != "")
+            {
+                text += "  " + _car.Tuning.Label;
+            }
+            if (_car.Handling != global::Car.HandlingMode.Normal)
+            {
+                text += "  " + (_car.Handling == global::Car.HandlingMode.Sporty ? "sporty" : "on ice");
+            }
         }
         Text = text + "\n\nW A S D or the arrow keys: drive\nSpace: brake\nTab or F1: test scenes\nEscape: quit";
     }

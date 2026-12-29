@@ -14,6 +14,25 @@ var _failed := 0
 
 const SCENE := "res://tests/editor/editor_scene.tscn"
 const ICON := "res://tests/editor/probe_icon.svg"
+const CAR := "res://car/car.tscn"
+const KIT := "res://car/tuning_sport.tres"
+
+## The settings of the car as the inspector lists them: name|type|hint|hint string|usage.
+## A heading is an entry of type 0 with the usage 64, an enum of the class has the usage 65542.
+const CAR_SETTINGS := """tuning|24|17|CarTuning|6
+Engine|0|0||64
+max_speed|3|1|5,60,0.5,suffix:m/s|6
+max_reverse_speed|3|1|1,30,0.5,suffix:m/s|6
+acceleration|3|1|1,60,0.5,suffix:m/s²|6
+Brakes|0|0||64
+brake_power|3|1|5,100,1,suffix:m/s²|6
+drag|3|1|0,30,0.5,suffix:m/s²|6
+Steering|0|0||64
+turn_rate|3|1|0.5,6,0.1,suffix:rad/s|6
+handling|2|2|Normal:0,Sporty:1,Ice:2|65542
+Body|0|0||64
+paint|20|0||6
+fall_acceleration|3|1|5,60,0.5,suffix:m/s²|6"""
 ## A step that waits for the editor gives up after this many frames.
 const FRAME_LIMIT := 3000
 
@@ -42,7 +61,12 @@ func _process(_delta: float) -> bool:
 			var lines := _scene_dock_lines()
 			if lines.size() == 2 or _frames > FRAME_LIMIT:
 				_opened_scene(lines)
-				_car()
+				EditorInterface.open_scene_from_path(CAR)
+				_next()
+		2:
+			var edited := EditorInterface.get_edited_scene_root()
+			if (edited != null and edited.scene_file_path == CAR) or _frames > FRAME_LIMIT:
+				_car(edited)
 				_end()
 	return false
 
@@ -152,6 +176,35 @@ func _opened_scene(lines: Dictionary) -> void:
 	_check("scene.no_icon_is_the_one_of_the_base_class", plain_icon != null and plain_icon == EditorInterface.get_base_control().get_theme_icon("Node", "EditorIcons"))
 
 
-## The settings of the car of the main scene, as the inspector shows them.
-func _car() -> void:
-	pass
+## The car of the main scene, opened in the editor: the settings the inspector shows.
+## The car has no [Tool], so what the editor holds is a stand-in for it.
+func _car(car: Node) -> void:
+	_check("car.opens", car != null and car.get_class() == "Car" and car.is_class("CharacterBody3D"))
+	if car == null or car.get_class() != "Car":
+		return
+	var listed := _listed(car, "Car")
+	if listed != CAR_SETTINGS:
+		print("The settings of the car, for CAR_SETTINGS:\n" + listed)
+	_check("car.settings_as_the_inspector_lists_them", listed == CAR_SETTINGS)
+	_check("car.default_values", car.get("max_speed") == 22.0 and car.get("handling") == 0 and car.get("tuning") == null
+		and car.get("paint") == Color(0.85, 0.12, 0.1) and ClassDB.class_get_property_default_value("Car", "brake_power") == 30.0)
+	_check("car.enum_of_the_class", ClassDB.class_get_enum_constants("Car", "HandlingMode") == PackedStringArray(["NORMAL", "SPORTY", "ICE"]))
+
+	# What a person does in the inspector: other values, and a tuning kit from a file.
+	var kit: Resource = load(KIT)
+	_check("car.tuning_kit_loads_in_the_editor", kit != null and kit.get_class() == "CarTuning" and kit.get("label") == "Sport kit" and kit.get("speed_factor") == 1.5)
+	car.set("max_speed", 40.0)
+	car.set("handling", 2)
+	car.set("paint", Color.BLUE)
+	car.set("tuning", kit)
+	_check("car.keeps_what_is_set", car.get("max_speed") == 40.0 and car.get("handling") == 2 and car.get("paint") == Color.BLUE and car.get("tuning") == kit)
+	var packed := PackedScene.new()
+	var error := packed.pack(car)
+	var state := packed.get_state()
+	var stored := PackedStringArray()
+	for i in state.get_node_property_count(0):
+		stored.append(state.get_node_property_name(0, i))
+	_check("car.scene_stores_what_differs", error == OK and " ".join(stored) == "tuning max_speed handling paint", " ".join(stored))
+	var copy: Node = packed.instantiate()
+	_check("car.scene_gives_it_back", copy.get("max_speed") == 40.0 and copy.get("handling") == 2 and copy.get("tuning") == kit and copy.get("acceleration") == 14.0)
+	copy.free()

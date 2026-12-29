@@ -16,6 +16,8 @@ public partial class CarTest : TestCase
     private Car _car = null!;
     private int _frame;
     private Vector3 _stopped;
+    private CarTuning? _kit;
+    private int _waited;
 
     protected override string Area => "car";
 
@@ -26,6 +28,20 @@ public partial class CarTest : TestCase
         _car = GetNode<Car>("Car");
         Check("actions_exist", InputMap.HasAction(Car.Forward) && InputMap.HasAction(Car.Back) && InputMap.HasAction(Car.Left) && InputMap.HasAction(Car.Right) && InputMap.HasAction(Car.Brake));
         Check("physics_rate", Engine.PhysicsTicksPerSecond == 60);
+
+        // The settings of the car, as a scene without changes has them.
+        Check("settings.defaults", _car.Tuning == null && _car.Handling == Car.HandlingMode.Normal && _car.MaxSpeed == 22f && _car.TopSpeed == 22f && _car.Paint == new Color(0.85f, 0.12f, 0.1f));
+        Check("settings.seen_by_godot", _car.Get(Car.PropertyName.Handling).AsInt32() == 0 && _car.Get("max_speed").AsSingle() == 22f &&
+            ClassDB.ClassGetIntegerConstant("Car", "ICE") == 2 && ClassDB.ClassGetEnumConstants("Car", "HandlingMode").Length == 3);
+        // A second car with another paint gets a material of its own; it is gone again before the physics runs.
+        var blue = GD.Load<PackedScene>("res://car/car.tscn").Instantiate<Car>();
+        blue.Paint = Colors.Blue;
+        AddChild(blue);
+        Check("settings.paint", blue.GetNode<MeshInstance3D>("Body/Hull").GetSurfaceOverrideMaterial(0) is StandardMaterial3D paint && paint.AlbedoColor == Colors.Blue &&
+            _car.GetNode<MeshInstance3D>("Body/Hull").GetSurfaceOverrideMaterial(0) == null);
+        blue.Free();
+        _kit = GD.Load<CarTuning>("res://car/tuning_sport.tres");
+        Check("settings.tuning_kit_is_a_csharp_resource", _kit != null && _kit.GetClass() == "CarTuning" && _kit.Label == "Sport kit" && _kit.SpeedFactor == 1.5f && _kit.TurnFactor == 1.2f);
     }
 
     public override void _PhysicsProcess(double delta)
@@ -88,6 +104,26 @@ public partial class CarTest : TestCase
         else if (_frame == 420)
         {
             Check("rolls_out", _car.Speed == 0f && _car.IsOnFloor());
+            // What the inspector sets: a tuning kit, and the handling for ice.
+            _car.Tuning = _kit;
+            _car.Handling = Car.HandlingMode.Ice;
+            Input.ActionPress(Car.Forward);
+        }
+        else if (_frame > 420 && _waited == 0)
+        {
+            // Full throttle until the car is as fast as the kit lets it be: half as fast again.
+            if (Near(_car.Speed, 33f) || _frame > 1000)
+            {
+                Check("tuning_kit_raises_the_top_speed", Near(_car.Speed, 33f) && Near(_car.TopSpeed, 33f), _car.Speed.ToString());
+                Input.ActionRelease(Car.Forward);
+                _waited = 1;
+            }
+        }
+        else if (_waited > 0 && ++_waited == 32)
+        {
+            // Half a second without a key: on ice the car has lost about 0.6 m/s, on the road it would have lost 3.
+            GD.Print("CarTest: on ice ", _car.Speed);
+            Check("ice_keeps_it_rolling", _car.Speed > 32f && _car.Speed < 33f, _car.Speed.ToString());
             Finish();
         }
     }

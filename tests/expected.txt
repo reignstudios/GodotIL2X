@@ -2983,6 +2983,10 @@ PASS api.transform_through_a_server
 PASS api.enum_of_a_value_type
 PASS car.actions_exist
 PASS car.physics_rate
+PASS car.settings.defaults
+PASS car.settings.seen_by_godot
+PASS car.settings.paint
+PASS car.settings.tuning_kit_is_a_csharp_resource
 PASS car.rests_on_the_ground
 PASS car.drives_forward
 PASS car.reaches_top_speed
@@ -2991,6 +2995,8 @@ PASS car.brakes_to_a_stop
 PASS car.stays_where_it_stopped
 PASS car.reverses
 PASS car.rolls_out
+PASS car.tuning_kit_raises_the_top_speed
+PASS car.ice_keeps_it_rolling
 PASS menu.lists_the_scenes_of_the_runner
 PASS menu.starts_closed
 PASS menu.names
@@ -3003,4 +3009,4 @@ PASS menu.escape_closes
 PASS menu.tab_opens
 PASS menu.tab_closes
 PASS menu.viewer.shows_the_results
-SELFTEST passed=3004 failed=0
+SELFTEST passed=3010 failed=0

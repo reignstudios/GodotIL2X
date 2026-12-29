@@ -44,7 +44,7 @@ Steps 1 to 3 gave a rotating box on both runtimes, in the project and exported. 
 
 - **Step 4 (done): the foundation.** `Variant`, reference counted objects and resources, singletons, Godot's global functions, the value types with their math, the whole API switched on, the test runner with its test scenes, and the box car as the main scene.
 - **Step 5 (done): collections, callables and signals.** `Array`, `Dictionary`, the packed arrays, `Callable`, signals (events, `[Signal]`, `Signal`, await), and a menu in the main scene that opens the test scenes.
-- **Step 6: full class registration.** Exporting objects, resources, enums and arrays with hints and groups, C# methods and signals that GDScript can call, every virtual method, `[Tool]`, static methods and constants, `_Notification`, `_Get`/`_Set`/`_GetPropertyList`.
+- **Step 6 (done): full class registration.** Exporting objects, resources, enums and arrays with hints and groups, C# methods, constants and enums that GDScript can use, `[Rpc]`, every virtual method, `_Notification`, `_Get`/`_Set`/`_GetPropertyList` and the rest of Godot's own handling of an object, the kinds of classes (several levels, abstract, below a generic class, in a namespace), `[Tool]`, `[Icon]`, the editor test, and the settings of the car.
 - **Step 7: completion.** Whatever the generator still leaves out, down to nothing or a short list with reasons; the classes of the editor; `async`/`await` on Godot's main thread; the slow path of properties measured in step 3.
 
 Not in these steps: reload in the editor without a restart, a hook in Godot's export dialog, macOS, Linux, WASM.
@@ -148,7 +148,7 @@ The environment variable `GODOT` works in place of `-Godot`. The first line of t
 The test areas: `rotating_box`, `objects`, `exports`, `variant`, `resources`, `singletons`, `collections`, `packed`, `callables`, `signals`, `methods`, `virtuals`, `classes`, `math`, `api` (a walk through classes of different corners of the API), `car` and `menu`.
 
 - **`math`** has C# compute a value and GDScript compute the same from the same inputs in the same run: `T("name", "<GDScript expression of a, b, c, d>", <C# value>, a, b, c, d)`. Numbers may differ by 0.0001 of the value (by 0.0001 below one); everything else has to be equal. So a new method of a value type gets its checks without a number written down.
-- **`car`** holds the keys through `Input` for fixed numbers of physics frames and compares where the car is with the place it had on .NET when the test was written, within one centimeter (the car's own arithmetic is C#, whose last digits may differ between runtimes). After a change to `car/Car.cs` or to the test, the lines `CarTest: ...` of a run give the new numbers for the constants in `tests/car/CarTest.cs`.
+- **`car`** holds the keys through `Input` for fixed numbers of physics frames and compares where the car is with the place it had on .NET when the test was written, within one centimeter (the car's own arithmetic is C#, whose last digits may differ between runtimes). At the end it gives the car a tuning kit and the handling for ice, as the inspector would, and checks the top speed and how the car rolls. After a change to `car/Car.cs` or to the test, the lines `CarTest: ...` of a run give the new numbers for the constants in `tests/car/CarTest.cs`.
 
 The runtime is the one of `addons/godot_il2x/godot_il2x.cfg` unless the environment variable `GODOT_IL2X_RUNTIME` (`dotnet` or `il2x`) names another; the first line Godot prints says which one runs (`GodotIL2X: ..., runtime: il2x`). The test has to pass in the project and in an export, on both runtimes, and with IL2X for each of `msvc`, `clang` and `llvm`.
 
@@ -160,7 +160,7 @@ What Godot's editor does with the C# classes is checked by a second, small test,
 tests/run.ps1 -Godot <godot> -Editor [-Runtime dotnet|il2x]
 ```
 
-That runs `<godot> --headless --editor --path . --script res://tests/editor/editor_test.gd` and compares the lines that start with `PASS`, `FAIL` or `EDITORTEST` with `tests/editor/expected.txt` (`-Update` rewrites it). The script waits until the editor has read the project's files, makes objects of a class with `[Tool]` and of one without, opens `tests/editor/editor_scene.tscn` as a person would, and reads the lines of the scene dock (for the icons) and the properties the inspector lists. The editor ends as soon as the script is done, so the warnings about leaked RIDs and objects at the end of this run are the editor's own. The test has to pass on both runtimes and with each compiler of IL2X.
+That runs `<godot> --headless --editor --path . --script res://tests/editor/editor_test.gd` and compares the lines that start with `PASS`, `FAIL` or `EDITORTEST` with `tests/editor/expected.txt` (`-Update` rewrites it). The script waits until the editor has read the project's files, makes objects of a class with `[Tool]` and of one without, opens `tests/editor/editor_scene.tscn` as a person would, and reads the lines of the scene dock (for the icons) and the properties the inspector lists. Then it opens `car/car.tscn` and compares the settings of the car, as the inspector lists them, with the list in the script (`CAR_SETTINGS`; after a change to the car's exported members the failed run prints the new list). The editor ends as soon as the script is done, so the warnings about leaked RIDs and objects at the end of this run are the editor's own. The test has to pass on both runtimes and with each compiler of IL2X.
 
 ### Adding a test scene
 
@@ -174,7 +174,7 @@ That runs `<godot> --headless --editor --path . --script res://tests/editor/edit
 ## Layout
 
 - `project.godot`, `main.tscn`, `self_test.gd`, `export_presets.cfg`: the test project. The main scene is a box car to drive (W/A/S/D or the arrow keys, Space brakes, Tab or F1 opens the menu of test scenes, Escape quits), with the C# runtime and the frames per second on screen.
-- `car/`: the car, its camera, the text on screen and the menu of test scenes (`TestMenu.cs`), all C#.
+- `car/`: the car, its camera, the text on screen and the menu of test scenes (`TestMenu.cs`), all C#. The car's settings are exported and meant to be changed in the inspector (select the node `Car` of `main.tscn`, or open `car/car.tscn`): the groups Engine, Brakes, Steering and Body with ranges, the handling (the enum `Car.HandlingMode`), the paint (a color) and a tuning kit, which is a resource written in C# (`CarTuning.cs`; `tuning_sport.tres` is one). Without changes the car drives as the test `car` expects.
 - `tests/`: the test scenes, one folder per area of the bindings, with `TestCase.cs` (base class of their C# root nodes), `expected.txt` and `run.ps1`. `tests/viewer/` is not a test: it is the scene that shows one test scene to a person. `tests/editor/` is the editor test, which is not a scene of the runner.
 - `export/`: exported games, one folder per runtime (ignored by git).
 - `GodotIL2X.csproj`: the game assembly. It compiles every `.cs` file of the project outside `addons/godot_il2x/`.

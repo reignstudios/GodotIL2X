@@ -1,0 +1,8 @@
+[gd_resource type="CarTuning" format=3]
+
+[resource]
+label = "Sport kit"
+speed_factor = 1.5
+acceleration_factor = 1.6
+brake_factor = 1.3
+turn_factor = 1.2
