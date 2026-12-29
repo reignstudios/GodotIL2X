@@ -40,6 +40,22 @@ public static unsafe class GodotMarshal
     /// <summary>The C# object for the Godot object whose address is stored at <paramref name="source"/>, or null.</summary>
     public static GodotObject? ReadObject(void* source) => GodotObject.FromNative(*(void**)source);
 
-    /// <summary>Stores the address of the Godot object of <paramref name="value"/>, or null, at <paramref name="destination"/>.</summary>
-    public static void WriteObject(void* destination, GodotObject? value) => *(void**)destination = GodotObject.GetPtr(value);
+    /// <summary>
+    /// Stores the Godot object of <paramref name="value"/>, or null, at <paramref name="destination"/>,
+    /// the place of a result of a virtual method. For a reference counted object that place is a
+    /// reference of Godot, which counts the object in.
+    /// </summary>
+    public static void WriteObject(void* destination, GodotObject? value)
+    {
+        void* ptr = GodotObject.GetPtr(value);
+        if (ptr != null && GodotObject.IsRefCountedObject(value!))
+        {
+            Native.RefSetObject(destination, ptr);
+        }
+        else
+        {
+            *(void**)destination = ptr;
+        }
+        System.GC.KeepAlive(value);
+    }
 }

@@ -4,7 +4,7 @@ using Godot.NativeInterop;
 namespace Godot;
 
 /// <summary>Godot's global functions.</summary>
-public static unsafe class GD
+public static unsafe partial class GD
 {
     // Hash of the utility functions print and printerr in extension_api.json.
     private const long PrintHash = 2648703342;

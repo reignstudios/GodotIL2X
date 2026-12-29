@@ -102,6 +102,8 @@ internal sealed class TypeInfo
     public bool IsFlatStruct;
     public int FlatMemberCount;
     public bool StructOfFloats;
+    /// <summary>Objects: the class is reference counted.</summary>
+    public bool IsRefCounted;
 }
 
 internal sealed class Parameter
@@ -129,6 +131,7 @@ internal sealed class Generator
     private static readonly HashSet<string> s_reservedNames = new HashSet<string>
     {
         "Free", "Dispose", "NativePtr", "GetPtr", "FromNative", "IsInstanceValid", "GetGodotClassInfo", "GodotAdopt",
+        "GetPtrOrNull", "FromNativeOwned", "GodotSingleton", "Singleton", "ReleaseAllTies", "TieCount",
         "Equals", "GetHashCode", "GetType", "ToString", "MemberwiseClone", "Finalize", "ReferenceEquals",
     };
 
@@ -144,10 +147,35 @@ internal sealed class Generator
     private readonly Dictionary<string, EmittedMethod> _methods = new Dictionary<string, EmittedMethod>();
     private readonly List<string> _skipped = new List<string>();
     private readonly bool _doublePrecision;
+    private readonly HashSet<string> _singletons = new HashSet<string>();
+    // The static members of the singleton class being written, which pass each call on to the instance.
+    private StringBuilder? _forward;
+
+    // Classes that hand-written parts of the bindings use (GetNode, GD.Load, PackedScene.Instantiate, ...).
+    private static readonly string[] s_alwaysWritten = { "Node", "RefCounted", "Resource", "ResourceLoader", "PackedScene" };
 
     public int ClassCount => _order.Count;
     public int MethodCount { get; private set; }
     public int SkippedCount => _skipped.Count;
+    private int _editorClassesLeftOut;
+
+    /// <summary>The C# name of a class. A singleton's class is "EngineInstance": "Engine" is the static class that stands for the one instance.</summary>
+    private string Cs(string className)
+    {
+        return _singletons.Contains(className) ? className + "Instance" : Naming.Class(className);
+    }
+
+    private long HashOf(string className, string methodName)
+    {
+        foreach (JsonElement method in _classes[className].GetProperty("methods").EnumerateArray())
+        {
+            if (method.GetProperty("name").GetString() == methodName)
+            {
+                return method.GetProperty("hash").GetInt64();
+            }
+        }
+        throw new InvalidOperationException("extension_api.json has no method " + className + "." + methodName + ".");
+    }
 
     public Generator(JsonElement api, HashSet<string>? wanted)
     {
@@ -186,10 +214,25 @@ internal sealed class Generator
             }
         }
 
+        foreach (JsonElement s in api.GetProperty("singletons").EnumerateArray())
+        {
+            // A singleton is found by its name. Every one of Godot 4 is named as its class.
+            if (s.GetProperty("name").GetString() == s.GetProperty("type").GetString())
+            {
+                _singletons.Add(s.GetProperty("name").GetString()!);
+            }
+        }
+
         // The classes to write: the wanted ones and their base classes, or all.
-        IEnumerable<string> roots = wanted ?? (IEnumerable<string>)_classes.Keys;
+        IEnumerable<string> roots = wanted == null ? (IEnumerable<string>)_classes.Keys : wanted.Concat(s_alwaysWritten);
         foreach (string root in roots)
         {
+            if (wanted == null && _classes[root].GetProperty("api_type").GetString() == "editor")
+            {
+                // Classes of the editor do not exist in an exported game. They are written only when named.
+                _editorClassesLeftOut++;
+                continue;
+            }
             if (!_classes.ContainsKey(root))
             {
                 throw new InvalidOperationException("extension_api.json has no class named " + root + ".");
@@ -197,19 +240,6 @@ internal sealed class Generator
             for (string? name = root; name != null; name = BaseOf(name))
             {
                 _emitted.Add(name);
-            }
-        }
-        // Reference counted classes need their own lifetime rules, which are not written yet.
-        foreach (string name in _emitted.ToList())
-        {
-            if (_classes[name].GetProperty("is_refcounted").GetBoolean())
-            {
-                if (wanted != null && wanted.Contains(name))
-                {
-                    throw new InvalidOperationException("The class " + name + " is reference counted. The bindings do not support such classes yet.");
-                }
-                _emitted.Remove(name);
-                _skipped.Add(name + ": the class is reference counted, which the bindings do not support yet");
             }
         }
         _order.AddRange(_emitted.OrderBy(Depth).ThenBy(static name => name, StringComparer.Ordinal));
@@ -236,7 +266,7 @@ internal sealed class Generator
         var files = new Dictionary<string, string>();
         foreach (string className in _order)
         {
-            files[Naming.Class(className) + ".g.cs"] = WriteClass(className);
+            files[Cs(className) + ".g.cs"] = WriteClass(className);
         }
         files["EngineClasses.g.cs"] = WriteRegistration();
         files["GlobalEnums.g.cs"] = WriteGlobalEnums();
@@ -363,7 +393,7 @@ internal sealed class Generator
 
         if (_emitted.Contains(type))
         {
-            return new TypeInfo { Kind = Kind.Object, CSharp = Naming.Class(type) };
+            return new TypeInfo { Kind = Kind.Object, CSharp = Cs(type), IsRefCounted = _classes[type].GetProperty("is_refcounted").GetBoolean() };
         }
         if (_classes.ContainsKey(type))
         {
@@ -561,9 +591,13 @@ internal sealed class Generator
     private string WriteClass(string className)
     {
         JsonElement c = _classes[className];
-        string csharp = Naming.Class(className);
+        string csharp = Cs(className);
         string? baseName = BaseOf(className);
         bool isObject = baseName == null;
+        bool isSingleton = _singletons.Contains(className);
+        _forward = isSingleton ? new StringBuilder() : null;
+        // Enums and constants of a singleton go to the static class, where Godot's own C# API has them.
+        var nested = new StringBuilder();
         bool instantiable = c.GetProperty("is_instantiable").GetBoolean();
 
         var text = new StringBuilder();
@@ -578,7 +612,7 @@ internal sealed class Generator
         text.AppendLine("namespace Godot");
         text.AppendLine("{");
         text.AppendLine("    [GodotClassName(\"" + className + "\")]");
-        text.AppendLine("    public unsafe partial class " + csharp + (isObject ? "" : " : " + Naming.Class(baseName!)));
+        text.AppendLine("    public unsafe partial class " + csharp + (isObject ? "" : " : " + Cs(baseName!)));
         text.AppendLine("    {");
 
         if (isObject)
@@ -619,18 +653,22 @@ internal sealed class Generator
         {
             foreach (JsonElement e in enums.EnumerateArray())
             {
-                text.AppendLine();
-                WriteEnum(text, "        ", _classEnumNames[className + "." + e.GetProperty("name").GetString()!], e);
+                nested.AppendLine();
+                WriteEnum(nested, "        ", _classEnumNames[className + "." + e.GetProperty("name").GetString()!], e);
             }
         }
 
         if (c.TryGetProperty("constants", out JsonElement constants))
         {
-            text.AppendLine();
+            nested.AppendLine();
             foreach (JsonElement constant in constants.EnumerateArray())
             {
-                text.AppendLine("        public const long " + Naming.Pascal(constant.GetProperty("name").GetString()!) + " = " + constant.GetProperty("value").GetInt64().ToString(CultureInfo.InvariantCulture) + ";");
+                nested.AppendLine("        public const long " + Naming.Pascal(constant.GetProperty("name").GetString()!) + " = " + constant.GetProperty("value").GetInt64().ToString(CultureInfo.InvariantCulture) + ";");
             }
+        }
+        if (!isSingleton)
+        {
+            text.Append(nested);
         }
 
         if (c.TryGetProperty("methods", out JsonElement methods))
@@ -658,6 +696,30 @@ internal sealed class Generator
         }
 
         text.AppendLine("    }");
+        if (isSingleton)
+        {
+            text.AppendLine();
+            text.AppendLine("    /// <summary>The one " + className + " of the engine. Its members are those of <see cref=\"" + csharp + "\"/>.</summary>");
+            text.AppendLine("    public static unsafe partial class " + className);
+            text.AppendLine("    {");
+            text.AppendLine("        private static " + csharp + " s_singleton;");
+            text.AppendLine();
+            text.AppendLine("        public static " + csharp + " Singleton");
+            text.AppendLine("        {");
+            text.AppendLine("            get");
+            text.AppendLine("            {");
+            text.AppendLine("                if (!GodotObject.IsInstanceValid(s_singleton))");
+            text.AppendLine("                {");
+            text.AppendLine("                    s_singleton = (" + csharp + ")GodotObject.GodotSingleton(\"" + className + "\");");
+            text.AppendLine("                }");
+            text.AppendLine("                return s_singleton;");
+            text.AppendLine("            }");
+            text.AppendLine("        }");
+            text.Append(nested);
+            text.Append(_forward);
+            text.AppendLine("    }");
+        }
+        _forward = null;
         text.AppendLine("}");
         return text.ToString();
     }
@@ -688,7 +750,7 @@ internal sealed class Generator
             _skipped.Add(label + ": a virtual method with a variable number of arguments is not supported");
             return;
         }
-        if (s_reservedNames.Contains(csharpName) || csharpName == csharpClass)
+        if (s_reservedNames.Contains(csharpName) || csharpName == csharpClass || csharpName == className)
         {
             _skipped.Add(label + ": the C# name " + csharpName + " is taken");
             return;
@@ -792,6 +854,24 @@ internal sealed class Generator
             text.AppendLine("        }");
             MethodCount++;
             return;
+        }
+
+        if (_forward != null)
+        {
+            var names = new StringBuilder();
+            foreach (Parameter parameter in parameters)
+            {
+                names.Append(names.Length > 0 ? ", " : "").Append(parameter.Name);
+            }
+            if (isVararg)
+            {
+                names.Append(names.Length > 0 ? ", " : "").Append("args");
+            }
+            _forward.AppendLine();
+            _forward.AppendLine("        public static " + returnType + " " + csharpName + "(" + signature + ")");
+            _forward.AppendLine("        {");
+            _forward.AppendLine("            " + (returns == null ? "" : "return ") + (isStatic ? csharpClass : "Singleton") + "." + csharpName + "(" + names + ");");
+            _forward.AppendLine("        }");
         }
 
         string bind = "s_bind_" + godotName;
@@ -992,7 +1072,8 @@ internal sealed class Generator
                     text.AppendLine("            return __result;");
                     break;
                 case Kind.Object:
-                    text.AppendLine("            return (" + returns.CSharp + ")FromNative(__result);");
+                    // A reference counted object comes with a reference, which the C# object takes over.
+                    text.AppendLine("            return (" + returns.CSharp + ")" + (returns.IsRefCounted ? "FromNativeOwned" : "FromNative") + "(__result);");
                     break;
                 case Kind.Variant:
                     text.AppendLine("            return Variant.TakeNative(&__result);");
@@ -1016,11 +1097,9 @@ internal sealed class Generator
         string label = className + "." + godotName + " (property)";
         string csharpName = Naming.Pascal(godotName);
 
-        if (property.TryGetProperty("index", out _))
-        {
-            _skipped.Add(label + ": indexed properties are not supported yet; use the methods");
-            return;
-        }
+        // Some properties share one getter and setter, which take a number that says which one is meant.
+        long? index = property.TryGetProperty("index", out JsonElement indexElement) ? indexElement.GetInt64() : (long?)null;
+        int getterParameters = index == null ? 0 : 1;
         // A grouped name such as "shadow_mesh/enabled" is not a C# name.
         if (godotName.IndexOf('/') >= 0)
         {
@@ -1030,32 +1109,48 @@ internal sealed class Generator
         string? getterName = property.TryGetProperty("getter", out JsonElement getterElement) ? getterElement.GetString() : null;
         string? setterName = property.TryGetProperty("setter", out JsonElement setterElement) ? setterElement.GetString() : null;
         EmittedMethod? getter = string.IsNullOrEmpty(getterName) ? null : FindMethod(className, getterName!);
-        if (getter == null || getter.Returns == null || getter.Parameters.Count != 0 || getter.IsStatic || getter.IsVararg)
+        if (getter == null || getter.Returns == null || getter.Parameters.Count != getterParameters || getter.IsStatic || getter.IsVararg
+            || (index != null && getter.Parameters[0].Type.Kind != Kind.Int && getter.Parameters[0].Type.Kind != Kind.Enum))
         {
             _skipped.Add(label + ": its getter is not generated");
             return;
         }
-        if (s_reservedNames.Contains(csharpName) || csharpName == csharpClass || MethodNameTaken(className, csharpName))
+        if (s_reservedNames.Contains(csharpName) || csharpName == csharpClass || csharpName == className || MethodNameTaken(className, csharpName))
         {
             _skipped.Add(label + ": the C# name " + csharpName + " is taken; use the methods");
             return;
         }
         EmittedMethod? setter = string.IsNullOrEmpty(setterName) ? null : FindMethod(className, setterName!);
-        if (setter != null && (setter.Parameters.Count != 1 || setter.Parameters[0].Type.CSharp != getter.Returns.CSharp || setter.IsStatic || setter.IsVararg))
+        if (setter != null && (setter.Parameters.Count != getterParameters + 1 || setter.Parameters[getterParameters].Type.CSharp != getter.Returns.CSharp || setter.IsStatic || setter.IsVararg
+            || (index != null && setter.Parameters[0].Type.CSharp != getter.Parameters[0].Type.CSharp)))
         {
             setter = null;
         }
+        string indexArgument = index == null ? "" : "(" + getter.Parameters[0].Type.CSharp + ")(" + index.Value.ToString(CultureInfo.InvariantCulture) + ")";
 
         text.AppendLine();
         // A base class may have an enum of this name ("Control.TextDirection"): the property hides it on purpose.
         text.AppendLine("        public " + (BaseHasEnum(className, csharpName) ? "new " : "") + getter.Returns.CSharp + " " + csharpName);
         text.AppendLine("        {");
-        text.AppendLine("            get { return " + getter.CSharpName + "(); }");
+        text.AppendLine("            get { return " + getter.CSharpName + "(" + indexArgument + "); }");
         if (setter != null)
         {
-            text.AppendLine("            set { " + setter.CSharpName + "(value); }");
+            text.AppendLine("            set { " + setter.CSharpName + "(" + (index == null ? "" : indexArgument + ", ") + "value); }");
         }
         text.AppendLine("        }");
+
+        if (_forward != null)
+        {
+            _forward.AppendLine();
+            _forward.AppendLine("        public static " + getter.Returns.CSharp + " " + csharpName);
+            _forward.AppendLine("        {");
+            _forward.AppendLine("            get { return Singleton." + csharpName + "; }");
+            if (setter != null)
+            {
+                _forward.AppendLine("            set { Singleton." + csharpName + " = value; }");
+            }
+            _forward.AppendLine("        }");
+        }
     }
 
     private bool BaseHasEnum(string className, string csharpName)
@@ -1307,12 +1402,18 @@ internal sealed class Generator
         text.AppendLine("        {");
         foreach (string className in _order)
         {
-            string csharp = Naming.Class(className);
+            string csharp = Cs(className);
             string? baseName = BaseOf(className);
             text.AppendLine("            global::Godot." + csharp + ".s_classInfo = ClassRegistrar.RegisterEngineClass(\"" + className + "\", " +
-                (baseName == null ? "null" : "global::Godot." + Naming.Class(baseName) + ".s_classInfo") + ", global::Godot." + csharp + ".GodotAdopt);");
+                (baseName == null ? "null" : "global::Godot." + Cs(baseName) + ".s_classInfo") + ", global::Godot." + csharp + ".GodotAdopt);");
         }
         text.AppendLine("        }");
+        text.AppendLine();
+        text.AppendLine("        // Methods the hand-written part of the bindings calls: their hashes in this API.");
+        text.AppendLine("        public const long ObjectNotificationHash = " + HashOf("Object", "notification").ToString(CultureInfo.InvariantCulture) + ";");
+        text.AppendLine("        public const long RefCountedReferenceHash = " + HashOf("RefCounted", "reference").ToString(CultureInfo.InvariantCulture) + ";");
+        text.AppendLine("        public const long RefCountedUnreferenceHash = " + HashOf("RefCounted", "unreference").ToString(CultureInfo.InvariantCulture) + ";");
+        text.AppendLine("        public const long RefCountedGetReferenceCountHash = " + HashOf("RefCounted", "get_reference_count").ToString(CultureInfo.InvariantCulture) + ";");
         text.AppendLine("    }");
         text.AppendLine("}");
         return text.ToString();

@@ -21,7 +21,7 @@
                             with them), or "all" for every class of the API. -->
   <PropertyGroup>
     <GodotApiJson Condition="'$(GodotApiJson)' == ''">$(MSBuildThisFileDirectory)..\..\native\godot_api\extension_api.json</GodotApiJson>
-    <GodotBindingClasses Condition="'$(GodotBindingClasses)' == ''">MeshInstance3D</GodotBindingClasses>
+    <GodotBindingClasses Condition="'$(GodotBindingClasses)' == ''">all</GodotBindingClasses>
     <GodotIL2XGeneratedDir>$(MSBuildThisFileDirectory)obj\Generated</GodotIL2XGeneratedDir>
     <GodotIL2XGeneratorArguments Condition="'$(GodotBindingClasses)' == 'all'">--all</GodotIL2XGeneratorArguments>
     <GodotIL2XGeneratorArguments Condition="'$(GodotBindingClasses)' != 'all'">--classes "$(GodotBindingClasses)"</GodotIL2XGeneratorArguments>

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -11,13 +12,21 @@ namespace Godot;
 ///
 /// A C# object of this type is tied to one object inside Godot. There are two kinds:
 /// <list type="bullet">
-/// <item>An instance of a C# node class (a class registered with Godot). It holds
-/// the state of that node, so it lives exactly as long as the Godot object.</item>
+/// <item>An instance of a C# class registered with Godot. It holds the state of
+/// that object, so it lives as long as Godot needs the Godot object.</item>
 /// <item>A wrapper of an object of an engine class. It has no state of its own.
 /// When the garbage collector drops it, a new one is made on demand.</item>
 /// </list>
-/// Objects that are not reference counted, such as nodes, belong to Godot: free
-/// them with <see cref="Free"/> or by removing them from the scene, as in GDScript.
+/// Who owns the Godot object depends on its class:
+/// <list type="bullet">
+/// <item>Objects that are not reference counted, such as nodes, belong to Godot:
+/// free them with <see cref="Free"/> or by removing them from the scene, as in
+/// GDScript.</item>
+/// <item>Reference counted objects (<c>RefCounted</c>, which includes every
+/// <c>Resource</c>) live while something refers to them. The C# object holds one
+/// reference, and gives it back in <see cref="Dispose()"/> or after the collector
+/// dropped the C# object.</item>
+/// </list>
 /// </summary>
 public unsafe partial class GodotObject : IDisposable
 {
@@ -26,14 +35,20 @@ public unsafe partial class GodotObject : IDisposable
     {
     }
 
-    // Hash of Object.notification in extension_api.json.
-    private const long NotificationHash = 4023243586;
-
     internal static ClassInfo s_classInfo = null!;
     private static void* s_notificationBind;
+    private static void* s_referenceBind;
+    private static void* s_unreferenceBind;
+    private static void* s_referenceCountBind;
 
-    // Set while Godot asks for an instance of a C# node class: the constructor of
-    // that class must not send the "postinitialize" notification, the caller does.
+    // Every Godot object that has a tie to a C# object, with whether it is reference
+    // counted. At shutdown the ties that are left are removed, so that Godot does not
+    // call C# afterwards and no reference of a C# object keeps a Godot object alive.
+    private static readonly object s_tiesLock = new object();
+    private static readonly Dictionary<nint, bool> s_ties = new Dictionary<nint, bool>();
+
+    // Set while Godot asks for an instance of a C# class: the constructor of that
+    // class must not send the "postinitialize" notification, the caller does.
     [ThreadStatic]
     private static ClassInfo? t_engineCreating;
 
@@ -45,8 +60,16 @@ public unsafe partial class GodotObject : IDisposable
     private ulong _instanceId;
     // Weak: lets Godot find this C# object from its own object.
     private GCHandle _bindingHandle;
-    // Strong, C# node classes only: keeps this object alive as long as the Godot object.
+    // Weak, instances of C# classes only: what Godot passes when it calls the instance.
     private GCHandle _instanceHandle;
+    // Strong, instances of C# classes only: keeps this object, which has the state,
+    // alive while Godot needs it. A node: until Godot frees it. A reference counted
+    // object: while something in Godot refers to it besides this C# object.
+    private GCHandle _selfHandle;
+    private bool _isRefCounted;
+    // A wrapper that was made while the release of an earlier, collected wrapper of
+    // the same object was still queued: it took over that wrapper's tie and reference.
+    private bool _tookOverTie;
 
     /// <summary>Creates the Godot object together with the C# object.</summary>
     public GodotObject()
@@ -65,31 +88,47 @@ public unsafe partial class GodotObject : IDisposable
         }
         _ptr = ptr;
         _instanceId = Native.ObjectGetInstanceId(ptr);
+        _isRefCounted = info.EngineClass.IsRefCounted;
 
         if (info.IsExtension)
         {
-            _instanceHandle = GCHandle.Alloc(this, GCHandleType.Normal);
+            _instanceHandle = GCHandle.Alloc(this, GCHandleType.Weak);
+            _selfHandle = GCHandle.Alloc(this, GCHandleType.Normal);
             nint className = info.NativeName;
             Native.ObjectSetInstance(ptr, &className, (void*)GCHandle.ToIntPtr(_instanceHandle));
         }
         _bindingHandle = GCHandle.Alloc(this, GCHandleType.Weak);
-        SetBinding();
+        GDExtensionInstanceBindingCallbacks callbacks;
+        callbacks.CreateCallback = null;
+        callbacks.FreeCallback = &BindingFree;
+        callbacks.ReferenceCallback = &BindingReference;
+        Native.ObjectSetInstanceBinding(ptr, Native.Library, (void*)GCHandle.ToIntPtr(_bindingHandle), &callbacks);
+        AddTie(ptr, _isRefCounted);
 
+        bool notify = true;
         if (ReferenceEquals(t_engineCreating, info))
         {
             t_engineCreating = null;
+            notify = false;
         }
-        else
+        if (notify)
         {
             SendNotification((int)NotificationPostinitialize);
         }
+        if (_isRefCounted && info.IsExtension)
+        {
+            // A new reference counted object comes with one reference, which is this C#
+            // object's. While it is the only one, Godot must not hold this object alive.
+            UpdateSelfHandle();
+        }
     }
 
-    /// <summary>Wraps an object that exists inside Godot.</summary>
+    /// <summary>Wraps an object that exists inside Godot. The caller (<see cref="Wrap"/>) settles the reference.</summary>
     internal GodotObject(void* nativePtr, AdoptTag tag)
     {
         _ptr = nativePtr;
         _instanceId = Native.ObjectGetInstanceId(nativePtr);
+        _isRefCounted = GetGodotClassInfo().IsRefCounted;
 
         void* existing = Native.ObjectGetInstanceBinding(nativePtr, Native.Library, null);
         if (existing != null)
@@ -98,6 +137,7 @@ public unsafe partial class GodotObject : IDisposable
             // take its place. The queued release sees a live target and does nothing.
             _bindingHandle = GCHandle.FromIntPtr((nint)existing);
             _bindingHandle.Target = this;
+            _tookOverTie = true;
         }
         else
         {
@@ -111,12 +151,13 @@ public unsafe partial class GodotObject : IDisposable
             t_pendingBinding = GCHandle.ToIntPtr(_bindingHandle);
             Native.ObjectGetInstanceBinding(nativePtr, Native.Library, &callbacks);
             t_pendingBinding = 0;
+            AddTie(nativePtr, _isRefCounted);
         }
     }
 
     /// <summary>
     /// The class Godot knows this object as. Overridden by generated code in
-    /// every engine class and every C# node class; not meant to be called.
+    /// every engine class and every C# class registered with Godot; not meant to be called.
     /// </summary>
     [EditorBrowsable(EditorBrowsableState.Never)]
     protected internal virtual ClassInfo GetGodotClassInfo() => s_classInfo;
@@ -140,39 +181,70 @@ public unsafe partial class GodotObject : IDisposable
     /// <summary>The address, or null for no object and for an object that was freed.</summary>
     internal static void* GetPtrOrNull(GodotObject? instance) => instance == null ? null : instance._ptr;
 
+    internal static bool IsRefCountedObject(GodotObject instance) => instance._isRefCounted;
+
     /// <summary>False for null and for an object whose Godot object was freed.</summary>
     public static bool IsInstanceValid(GodotObject? instance) => instance != null && instance._ptr != null;
 
+    /// <summary>True while Godot has an object with this instance id.</summary>
+    public static bool IsInstanceIdValid(ulong id) => Native.ObjectGetInstanceFromId(id) != null;
+
+    /// <summary>The object with this instance id, or null when it was freed.</summary>
+    public static GodotObject? InstanceFromId(ulong id) => FromNative(Native.ObjectGetInstanceFromId(id));
+
     /// <summary>
     /// Destroys the Godot object now. For a node, <c>QueueFree</c> is the safe
-    /// choice while it is in the scene tree.
+    /// choice while it is in the scene tree. A reference counted object cannot be
+    /// freed this way: it goes when nothing refers to it any more.
     /// </summary>
     public void Free()
     {
-        Native.ObjectDestroy(NativePtr);
+        void* ptr = NativePtr;
+        if (_isRefCounted)
+        {
+            throw new InvalidOperationException("A reference counted object cannot be freed: it is freed when nothing refers to it any more. Use Dispose to give up the reference of this C# object.");
+        }
+        Native.ObjectDestroy(ptr);
     }
 
     /// <summary>
-    /// Lets go of the Godot object without destroying it. For a wrapper of an
-    /// engine object this drops the tie now instead of at the next collection.
-    /// An instance of a C# node class stays tied until Godot frees the node.
+    /// Lets go of the Godot object. A wrapper of an engine object drops its tie now
+    /// instead of at the next collection; when the object is reference counted, that
+    /// gives up the wrapper's reference, and the object is freed if it was the last.
+    /// An object that is not reference counted is not destroyed.
+    ///
+    /// An instance of a C# class stays tied while Godot needs the object: a node until
+    /// Godot frees it, a reference counted object while anything in Godot refers to it.
     /// </summary>
     public void Dispose()
     {
         Dispose(true);
-        GC.SuppressFinalize(this);
+        if (_ptr == null)
+        {
+            GC.SuppressFinalize(this);
+        }
     }
 
     protected virtual void Dispose(bool disposing)
     {
-        if (_ptr == null || _instanceHandle.IsAllocated)
+        void* ptr = _ptr;
+        if (ptr == null)
         {
+            return;
+        }
+        if (_instanceHandle.IsAllocated)
+        {
+            // An instance of a C# class holds state. It may only go when Godot has no use for the object.
+            if (_isRefCounted && ExtensionMain.IsMainThread && ReferenceCount(ptr) == 1)
+            {
+                ReleaseTie(ptr, true);
+            }
             return;
         }
         if (ExtensionMain.IsMainThread)
         {
             // Godot answers with BindingFree, which clears _ptr and frees the handle.
-            Native.ObjectFreeInstanceBinding(_ptr, Native.Library);
+            ReleaseTie(ptr, _isRefCounted);
         }
         else
         {
@@ -185,7 +257,7 @@ public unsafe partial class GodotObject : IDisposable
     ~GodotObject()
     {
         // Runs on the runtime's finalizer thread: only queue, never call Godot.
-        if (_ptr != null && !_instanceHandle.IsAllocated)
+        if (_ptr != null)
         {
             ReleaseQueue.AddObjectBinding(_instanceId);
         }
@@ -193,7 +265,7 @@ public unsafe partial class GodotObject : IDisposable
 
     // ---- Called by the registrar and the release queue ----
 
-    /// <summary>Godot asks for a new instance of a C# node class.</summary>
+    /// <summary>Godot asks for a new instance of a C# class.</summary>
     internal static void* CreateForEngine(ClassInfo info, bool notifyPostinitialize)
     {
         GodotObject instance;
@@ -210,10 +282,17 @@ public unsafe partial class GodotObject : IDisposable
         {
             instance.SendNotification((int)NotificationPostinitialize);
         }
-        return instance._ptr;
+        void* ptr = instance._ptr;
+        if (instance._isRefCounted)
+        {
+            // Godot takes over one reference of the object it asked for. The C# object keeps its own.
+            Reference(ptr);
+        }
+        GC.KeepAlive(instance);
+        return ptr;
     }
 
-    /// <summary>Godot destroyed the object of a C# node class instance.</summary>
+    /// <summary>Godot destroyed the object of an instance of a C# class.</summary>
     internal static void InstanceFreed(void* instance)
     {
         GCHandle handle = GCHandle.FromIntPtr((nint)instance);
@@ -221,6 +300,14 @@ public unsafe partial class GodotObject : IDisposable
         {
             target._ptr = null;
             target._instanceHandle = default;
+            lock (s_tiesLock)
+            {
+                if (target._selfHandle.IsAllocated)
+                {
+                    target._selfHandle.Free();
+                    target._selfHandle = default;
+                }
+            }
         }
         handle.Free();
     }
@@ -231,11 +318,35 @@ public unsafe partial class GodotObject : IDisposable
         return GCHandle.FromIntPtr((nint)instance).Target as GodotObject;
     }
 
+    /// <summary>The engine's singleton of that name.</summary>
+    internal static GodotObject GodotSingleton(string name)
+    {
+        nint nativeName = Marshalling.NewStringName(name);
+        void* ptr = Native.GlobalGetSingleton(&nativeName);
+        Marshalling.DestroyStringName(nativeName);
+        GodotObject? singleton = FromNative(ptr);
+        if (singleton == null)
+        {
+            throw new InvalidOperationException("Godot has no singleton named " + name + " now.");
+        }
+        return singleton;
+    }
+
     /// <summary>
     /// The C# object of a Godot object: the existing one, or a new wrapper of the
-    /// most specific class these bindings know.
+    /// most specific class these bindings know. The address is borrowed: when the
+    /// object is reference counted, a new wrapper takes a reference of its own.
     /// </summary>
-    internal static GodotObject? FromNative(void* nativePtr)
+    internal static GodotObject? FromNative(void* nativePtr) => Wrap(nativePtr, false);
+
+    /// <summary>
+    /// As <see cref="FromNative"/>, for an address that came with a reference the
+    /// caller owns (what a method of Godot returns for a reference counted class):
+    /// the wrapper takes that reference over, or gives it back when it has one already.
+    /// </summary>
+    internal static GodotObject? FromNativeOwned(void* nativePtr) => Wrap(nativePtr, true);
+
+    private static GodotObject? Wrap(void* nativePtr, bool ownsReference)
     {
         if (nativePtr == null)
         {
@@ -244,15 +355,40 @@ public unsafe partial class GodotObject : IDisposable
         void* binding = Native.ObjectGetInstanceBinding(nativePtr, Native.Library, null);
         if (binding != null && GCHandle.FromIntPtr((nint)binding).Target is GodotObject existing)
         {
+            if (ownsReference)
+            {
+                // The C# object holds a reference already, so this cannot be the last one.
+                Unreference(nativePtr);
+            }
             return existing;
         }
         ClassInfo info = ClassRegistrar.FindEngineClass(nativePtr);
-        return info.Adopt!((nint)nativePtr);
+        GodotObject created = info.Adopt!((nint)nativePtr);
+        if (created._isRefCounted)
+        {
+            if (created._tookOverTie)
+            {
+                if (ownsReference)
+                {
+                    Unreference(nativePtr);
+                }
+            }
+            else if (!ownsReference)
+            {
+                Reference(nativePtr);
+            }
+        }
+        else if (ownsReference)
+        {
+            // The bindings do not know the class as reference counted, but Godot gave a reference: give it back.
+            Unreference(nativePtr);
+        }
+        return created;
     }
 
     /// <summary>
-    /// A wrapper was collected. Unless Godot freed the object meanwhile, or a new
-    /// wrapper took over, remove the tie that pointed to it.
+    /// A C# object was collected. Unless Godot freed the object meanwhile, or a new
+    /// wrapper took over, remove the tie that pointed to it and give up its reference.
     /// </summary>
     internal static void ReleaseDeadBinding(ulong instanceId)
     {
@@ -264,19 +400,79 @@ public unsafe partial class GodotObject : IDisposable
         void* binding = Native.ObjectGetInstanceBinding(nativePtr, Native.Library, null);
         if (binding != null && GCHandle.FromIntPtr((nint)binding).Target == null)
         {
-            Native.ObjectFreeInstanceBinding(nativePtr, Native.Library);
+            bool isRefCounted;
+            lock (s_tiesLock)
+            {
+                s_ties.TryGetValue((nint)nativePtr, out isRefCounted);
+            }
+            ReleaseTie(nativePtr, isRefCounted);
+        }
+    }
+
+    /// <summary>
+    /// At shutdown: removes every tie that is left and gives up the references of the
+    /// C# objects, so that Godot does not call C# afterwards and frees what only C# held.
+    /// </summary>
+    internal static void ReleaseAllTies()
+    {
+        KeyValuePair<nint, bool>[] ties;
+        lock (s_tiesLock)
+        {
+            ties = new KeyValuePair<nint, bool>[s_ties.Count];
+            int index = 0;
+            foreach (KeyValuePair<nint, bool> tie in s_ties)
+            {
+                ties[index++] = tie;
+            }
+        }
+        for (int i = 0; i < ties.Length; i++)
+        {
+            bool stillThere;
+            lock (s_tiesLock)
+            {
+                stillThere = s_ties.ContainsKey(ties[i].Key);
+            }
+            if (stillThere)
+            {
+                ReleaseTie((void*)ties[i].Key, ties[i].Value);
+            }
+        }
+    }
+
+    /// <summary>The number of Godot objects that are tied to a C# object now.</summary>
+    internal static int TieCount
+    {
+        get
+        {
+            lock (s_tiesLock)
+            {
+                return s_ties.Count;
+            }
         }
     }
 
     // ---- The tie from the Godot object to this C# object ----
 
-    private void SetBinding()
+    private static void AddTie(void* nativePtr, bool isRefCounted)
     {
-        GDExtensionInstanceBindingCallbacks callbacks;
-        callbacks.CreateCallback = null;
-        callbacks.FreeCallback = &BindingFree;
-        callbacks.ReferenceCallback = &BindingReference;
-        Native.ObjectSetInstanceBinding(_ptr, Native.Library, (void*)GCHandle.ToIntPtr(_bindingHandle), &callbacks);
+        lock (s_tiesLock)
+        {
+            s_ties[(nint)nativePtr] = isRefCounted;
+        }
+    }
+
+    /// <summary>
+    /// Removes the tie (Godot answers with BindingFree) and, for a reference counted
+    /// object, gives up the reference that went with it. Godot's main thread only.
+    /// </summary>
+    private static void ReleaseTie(void* nativePtr, bool isRefCounted)
+    {
+        Native.ObjectFreeInstanceBinding(nativePtr, Native.Library);
+        if (isRefCounted && Unreference(nativePtr))
+        {
+            // That was the last reference: the object goes, as it does when Godot's own last reference ends.
+            Native.ObjectDestroy(nativePtr);
+        }
     }
 
     /// <summary>Godot asks for the tie of an object that has none: the one the wrapper just made.</summary>
@@ -292,6 +488,10 @@ public unsafe partial class GodotObject : IDisposable
     {
         try
         {
+            lock (s_tiesLock)
+            {
+                s_ties.Remove((nint)instance);
+            }
             GCHandle handle = GCHandle.FromIntPtr((nint)binding);
             if (handle.Target is GodotObject target)
             {
@@ -306,18 +506,100 @@ public unsafe partial class GodotObject : IDisposable
         }
     }
 
-    /// <summary>Only asked for reference counted objects, which these bindings do not wrap yet.</summary>
+    /// <summary>
+    /// Godot tells that the reference count of an object with a tie changed, and asks
+    /// whether the object may die when the count is zero. It may: a C# object never
+    /// stands in the way, it holds a reference of its own while it wants the object.
+    /// </summary>
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
     private static byte BindingReference(void* token, void* binding, byte reference)
     {
         return 1;
     }
 
+    // ---- Reference counting ----
+
+    /// <summary>
+    /// Godot tells that the reference count of an instance of a C# class went up to
+    /// two or down to one or zero. Called by the registrar, on any thread.
+    /// </summary>
+    internal static void InstanceReferenceChanged(void* instance)
+    {
+        if (GCHandle.FromIntPtr((nint)instance).Target is GodotObject target)
+        {
+            target.UpdateSelfHandle();
+        }
+    }
+
+    /// <summary>
+    /// Holds this object strongly while Godot refers to the Godot object too, and only
+    /// weakly while this C# object's own reference is the last: then the collector may
+    /// take it, and the Godot object goes with it.
+    /// </summary>
+    private void UpdateSelfHandle()
+    {
+        lock (s_tiesLock)
+        {
+            void* ptr = _ptr;
+            if (ptr == null || !_instanceHandle.IsAllocated)
+            {
+                return;
+            }
+            bool godotRefersToo = ReferenceCount(ptr) > 1;
+            if (godotRefersToo)
+            {
+                if (!_selfHandle.IsAllocated)
+                {
+                    _selfHandle = GCHandle.Alloc(this, GCHandleType.Normal);
+                }
+            }
+            else if (_selfHandle.IsAllocated)
+            {
+                _selfHandle.Free();
+                _selfHandle = default;
+            }
+        }
+    }
+
+    /// <summary>Takes one more reference.</summary>
+    private static void Reference(void* nativePtr)
+    {
+        if (s_referenceBind == null)
+        {
+            s_referenceBind = ClassRegistrar.GetMethodBind("RefCounted", "reference", EngineClasses.RefCountedReferenceHash);
+        }
+        byte result = 0;
+        Native.ObjectMethodBindPtrcall(s_referenceBind, nativePtr, null, &result);
+    }
+
+    /// <summary>Gives up a reference. True when it was the last one: the caller then destroys the object.</summary>
+    private static bool Unreference(void* nativePtr)
+    {
+        if (s_unreferenceBind == null)
+        {
+            s_unreferenceBind = ClassRegistrar.GetMethodBind("RefCounted", "unreference", EngineClasses.RefCountedUnreferenceHash);
+        }
+        byte result = 0;
+        Native.ObjectMethodBindPtrcall(s_unreferenceBind, nativePtr, null, &result);
+        return result != 0;
+    }
+
+    private static long ReferenceCount(void* nativePtr)
+    {
+        if (s_referenceCountBind == null)
+        {
+            s_referenceCountBind = ClassRegistrar.GetMethodBind("RefCounted", "get_reference_count", EngineClasses.RefCountedGetReferenceCountHash);
+        }
+        long result = 0;
+        Native.ObjectMethodBindPtrcall(s_referenceCountBind, nativePtr, null, &result);
+        return result;
+    }
+
     private void SendNotification(int what)
     {
         if (s_notificationBind == null)
         {
-            s_notificationBind = ClassRegistrar.GetMethodBind("Object", "notification", NotificationHash);
+            s_notificationBind = ClassRegistrar.GetMethodBind("Object", "notification", EngineClasses.ObjectNotificationHash);
         }
         long whatValue = what;
         byte reversed = 0;

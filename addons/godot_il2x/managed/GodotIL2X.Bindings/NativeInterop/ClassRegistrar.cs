@@ -55,6 +55,7 @@ public static unsafe class ClassRegistrar
         var info = new ClassInfo(name, baseClass);
         info.NativeName = Marshalling.NewStringName(name);
         info.Adopt = adopt;
+        info.IsRefCounted = name == "RefCounted" || (baseClass != null && baseClass.IsRefCounted);
         nint nativeName = info.NativeName;
         info.ClassTag = (nint)Native.ClassdbGetClassTag(&nativeName);
         s_byName.Add(name, info);
@@ -130,6 +131,7 @@ public static unsafe class ClassRegistrar
         var info = new ClassInfo(name, baseClass);
         info.NativeName = Marshalling.NewStringName(name);
         info.IsExtension = true;
+        info.IsRefCounted = baseClass.IsRefCounted;
         info.EngineClass = baseClass.EngineClass;
         info.Factory = factory;
         info.CallVirtual = callVirtual;
@@ -149,6 +151,11 @@ public static unsafe class ClassRegistrar
         creation.GetVirtualCallDataFunc = &GetVirtualCallData;
         creation.CallVirtualWithDataFunc = &CallVirtualWithData;
         creation.ClassUserdata = (void*)(nint)(info.ExtensionIndex + 1);
+        if (info.IsRefCounted)
+        {
+            creation.ReferenceFunc = (void*)(delegate* unmanaged[Cdecl]<void*, void>)&InstanceReferenceChanged;
+            creation.UnreferenceFunc = (void*)(delegate* unmanaged[Cdecl]<void*, void>)&InstanceReferenceChanged;
+        }
 
         nint nativeName = info.NativeName;
         nint nativeBaseName = baseClass.NativeName;
@@ -317,6 +324,20 @@ public static unsafe class ClassRegistrar
         catch (Exception exception)
         {
             ErrorReporting.Report(exception, "the release of a C# node");
+        }
+    }
+
+    /// <summary>The reference count of an instance of a reference counted C# class went up or down.</summary>
+    [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+    private static void InstanceReferenceChanged(void* instance)
+    {
+        try
+        {
+            GodotObject.InstanceReferenceChanged(instance);
+        }
+        catch (Exception exception)
+        {
+            ErrorReporting.Report(exception, "the reference count of a C# object");
         }
     }
 

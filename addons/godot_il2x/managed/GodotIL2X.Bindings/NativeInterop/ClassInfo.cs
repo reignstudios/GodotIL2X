@@ -35,6 +35,9 @@ public sealed class ClassInfo
     /// <summary>Number of base classes. Object is 0.</summary>
     internal int Depth;
 
+    /// <summary>True for RefCounted and every class below it.</summary>
+    internal bool IsRefCounted;
+
     /// <summary>True for a C# class registered with Godot, false for a class of the engine.</summary>
     internal bool IsExtension;
 

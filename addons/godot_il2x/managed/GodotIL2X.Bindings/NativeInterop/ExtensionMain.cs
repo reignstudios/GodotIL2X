@@ -27,7 +27,7 @@ public static unsafe class ExtensionMain
     /// main thread. The runtime's own idea of a main thread is not used: under
     /// IL2X that is a different thread.
     /// </summary>
-    public static bool IsMainThread => s_initialized && Environment.CurrentManagedThreadId == s_mainThreadId;
+    public static bool IsMainThread => s_initialized && System.Environment.CurrentManagedThreadId == s_mainThreadId;
 
     /// <summary>
     /// The body of <c>godot_il2x_init</c>. The three pointers are the arguments of
@@ -48,7 +48,7 @@ public static unsafe class ExtensionMain
         }
         try
         {
-            s_mainThreadId = Environment.CurrentManagedThreadId;
+            s_mainThreadId = System.Environment.CurrentManagedThreadId;
             s_registerGameClasses = registerGameClasses;
             s_initialized = true;
             Marshalling.Init();
@@ -92,9 +92,9 @@ public static unsafe class ExtensionMain
         }
         var ready = (delegate* unmanaged[Cdecl]<void>)(nint)ulong.Parse(arguments[0], CultureInfo.InvariantCulture);
         ready();
-        while (!Environment.HasShutdownStarted)
+        while (!System.Environment.HasShutdownStarted)
         {
-            Thread.Sleep(10);
+            System.Threading.Thread.Sleep(10);
         }
         return 0;
     }
@@ -126,6 +126,7 @@ public static unsafe class ExtensionMain
             if (level == LevelScene)
             {
                 ReleaseQueue.Close();
+                GodotObject.ReleaseAllTies();
                 ClassRegistrar.Shutdown();
             }
             else if (level == LevelCore)

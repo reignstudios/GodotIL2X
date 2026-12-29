@@ -102,15 +102,15 @@ public partial class ObjectsTest : TestCase
         Check("free_makes_invalid", !IsInstanceValid(thrower));
 
         // Godot's main thread as the bindings see it, and releases asked for on another thread.
-        _mainThreadId = Environment.CurrentManagedThreadId;
+        _mainThreadId = System.Environment.CurrentManagedThreadId;
         bool otherIsMain = true;
         int otherId = 0;
         var name = new StringName("disposed on another thread");
         var otherPath = new NodePath("A/B/C");
-        var thread = new Thread(() =>
+        var thread = new System.Threading.Thread(() =>
         {
             otherIsMain = ExtensionMain.IsMainThread;
-            otherId = Environment.CurrentManagedThreadId;
+            otherId = System.Environment.CurrentManagedThreadId;
             // Not Godot's thread: these only queue the release.
             name.Dispose();
             otherPath.Dispose();
@@ -138,7 +138,7 @@ public partial class ObjectsTest : TestCase
         }
         else if (_frame == 4)
         {
-            Check("main_thread_same_in_later_frame", Environment.CurrentManagedThreadId == _mainThreadId && ExtensionMain.IsMainThread);
+            Check("main_thread_same_in_later_frame", System.Environment.CurrentManagedThreadId == _mainThreadId && ExtensionMain.IsMainThread);
             Check("queue_free_makes_invalid", !IsInstanceValid(_child));
             bool threw = false;
             try

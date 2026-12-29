@@ -1,0 +1,12 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://tests/resources/resources_helper.gd" id="1"]
+
+[node name="ResourcesTest" type="ResourcesTest"]
+
+[node name="Helper" type="Node" parent="."]
+script = ExtResource("1")
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+
+[node name="Holders" type="Node" parent="."]
