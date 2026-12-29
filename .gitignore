@@ -41,3 +41,7 @@ il2x/
 Thumbs.db
 Desktop.ini
 .DS_Store
+
+# Godot's GDExtension header and API description, dumped from the editor
+# by addons/godot_il2x/native/build.ps1
+/addons/godot_il2x/native/godot_api/

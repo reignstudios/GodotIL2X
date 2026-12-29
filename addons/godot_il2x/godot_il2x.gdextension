@@ -1,0 +1,9 @@
+[configuration]
+
+entry_symbol = "godot_il2x_entry"
+compatibility_minimum = "4.8"
+reloadable = false
+
+[libraries]
+
+windows.x86_64 = "res://addons/godot_il2x/bin/godot_il2x.dll"

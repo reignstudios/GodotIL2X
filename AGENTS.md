@@ -67,4 +67,18 @@ It must print exactly `SELFTEST frame=60 rotation_y=0.983334` and exit with code
 
 ## Building
 
-(Fill in with the real commands as they come to exist.)
+All commands run from the root of this repository, in PowerShell. `<godot>` is the Godot 4.8 console executable.
+
+1. **Native library** (`addons/godot_il2x/bin/godot_il2x.dll`), with the newest Visual Studio that has the C++ x64 tools:
+
+   ```text
+   addons/godot_il2x/native/build.ps1 -Godot <godot>
+   ```
+
+   The first run dumps `gdextension_interface.h` and `extension_api.json` from that editor into `addons/godot_il2x/native/godot_api/` (ignored by git). Later runs need no `-Godot`; `-RedumpApi` dumps again after a Godot update. The environment variable `GODOT` works in place of `-Godot`.
+
+2. **Let Godot find the extension** once after a fresh checkout (this writes `.godot/`):
+
+   ```text
+   <godot> --headless --path . --import
+   ```
