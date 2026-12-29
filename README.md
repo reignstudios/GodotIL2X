@@ -1,0 +1,300 @@
+# GodotIL2X
+
+C# for the standard Godot 4.8 editor (the build without C#), as a GDExtension.
+
+You write classes in C# that derive from Godot's classes. Godot sees each one as a class of its own, like `Node3D` or `Timer`: you add it to a scene, set its properties in the inspector, connect its signals, and call it from GDScript.
+
+The same C# runs on two runtimes, and a project chooses one:
+
+- **.NET 10**, loaded into Godot's process. The .NET 10 runtime has to be installed on the PC that runs the game.
+- **IL2X**, a compiler that turns the C# into a native library. Nothing of .NET is loaded, and an exported game is four files.
+
+This repository is the extension (`addons/godot_il2x/`) and a test project around it: a box car to drive and the test scenes. Windows x64 is the one platform so far.
+
+## What you need
+
+- **Godot 4.8**, the standard build, with its console executable (`Godot_v4.8-stable_win64_console.exe`). Below, `<godot>` is the path of that file.
+- **The .NET 10 SDK.** It builds the C# on both runtimes.
+- **Visual Studio** with the workload "Desktop development with C++" (the x64 tools). It builds the small native library, once.
+- **PowerShell**, for the two scripts. All commands below run in PowerShell, from the folder of your project. If Windows does not let a script run, start it as `powershell -ExecutionPolicy Bypass -File <script> <arguments>`.
+- **For the runtime IL2X:** the IL2X compiler, `il2x.exe`. Below, `<il2x>` is its path. It needs a C compiler: the Visual Studio above (`msvc`, the default) or clang.
+- **To export a game:** Godot's export templates (Editor > Manage Export Templates) and an export preset, as for any Godot project.
+
+Instead of passing `-Godot <godot>` and `-IL2X <il2x>` each time you can set the environment variables `GODOT` and `IL2X`.
+
+## Put it into your project
+
+1. **Copy the folder `addons/godot_il2x`** of a fresh checkout of this repository into the `addons` folder of your Godot project.
+
+2. **Write the C# project** into the root of your Godot project, next to `project.godot`. Its name is the name of your game's assembly, for example `MyGame.csproj`:
+
+   ```xml
+   <Project>
+
+     <Import Project="addons/godot_il2x/managed/GodotIL2X.Game.props" />
+
+     <PropertyGroup>
+       <TargetFramework>net10.0</TargetFramework>
+       <Nullable>enable</Nullable>
+     </PropertyGroup>
+
+     <Import Project="addons/godot_il2x/managed/GodotIL2X.Game.targets" />
+
+   </Project>
+   ```
+
+   It compiles every `.cs` file of your project. There is one C# project per Godot project.
+
+3. **Build the native library**, once (and again after an update of the addon or of Godot):
+
+   ```powershell
+   addons/godot_il2x/native/build.ps1 -Godot <godot>
+   ```
+
+   It also reads the description of Godot's classes out of your Godot, from which the next step writes the C# classes.
+
+4. **Build the C#:**
+
+   ```powershell
+   dotnet build
+   ```
+
+   The first build also writes and compiles all of Godot's classes (about a thousand), which takes ten seconds on a fast PC and longer on others. Later builds compile only your code.
+
+5. **Open the project in Godot**, or let Godot read it without a window:
+
+   ```powershell
+   <godot> --headless --path . --import
+   ```
+
+If you use git, ignore what is built: `.godot/`, `bin/`, `obj/`, `/export/` and `/addons/godot_il2x/native/godot_api/`.
+
+## A first class
+
+Save this as `Spinner.cs`, anywhere in your project:
+
+```csharp
+using Godot;
+
+/// <summary>Turns around its Y axis.</summary>
+public partial class Spinner : Node3D
+{
+    /// <summary>How fast it turns, in turns per second.</summary>
+    [Export(PropertyHint.Range, "0,5,0.1")]
+    public float TurnsPerSecond { get; set; } = 0.5f;
+
+    /// <summary>Emitted each time a whole turn is done.</summary>
+    [Signal]
+    public delegate void TurnedEventHandler(int turns);
+
+    private float _angle;
+    private int _turns;
+
+    public override void _Ready()
+    {
+        GD.Print("Spinner is ready. The C# runtime is ", CSharpRuntime.Name, ".");
+    }
+
+    public override void _Process(double delta)
+    {
+        float step = (float)delta * TurnsPerSecond * Mathf.Tau;
+        RotateY(step);
+        _angle += step;
+        if (_angle >= Mathf.Tau)
+        {
+            _angle -= Mathf.Tau;
+            _turns++;
+            EmitSignalTurned(_turns);
+        }
+    }
+
+    /// <summary>Starts counting the turns again.</summary>
+    [Export]
+    public void ResetTurns()
+    {
+        _turns = 0;
+    }
+}
+```
+
+Run `dotnet build`, then start the editor (or restart it, if it was open). `Spinner` is now in the "Create New Node" dialog, below `Node3D`. Add one to a scene: the inspector shows "Turns Per Second" with a slider, the Node dock shows the signal `turned`, and the editor's help (F1, search for "Spinner") shows what the doc comments say.
+
+To GDScript it is a class like any other:
+
+```gdscript
+var spinner := Spinner.new()
+spinner.turns_per_second = 2.0
+spinner.turned.connect(func(turns): print("turn ", turns))
+spinner.reset_turns()
+add_child(spinner)
+```
+
+A scene file names the class as its node type, exactly as for a class of the engine:
+
+```text
+[gd_scene format=3]
+
+[node name="Main" type="Spinner"]
+```
+
+## Build and run
+
+**On .NET** (the setting a project starts with):
+
+```powershell
+dotnet build
+<godot> --path .
+```
+
+Running the game from the editor (F5) is the same. The game is a new process each time, so it always runs the last build. The editor itself loads your classes when it starts: **after a build, restart the editor** to see a new class, a new exported property or a changed `[Tool]` class there. You can build while the editor is open.
+
+**On IL2X:**
+
+```powershell
+addons/godot_il2x/tools/publish.ps1 -IL2X <il2x>
+$env:GODOT_IL2X_RUNTIME = 'il2x'
+<godot> --path .
+```
+
+The first line compiles your C# to the native game library (`addons/godot_il2x/bin/godot_il2x_game.dll`), which takes about twenty seconds. `-Compiler clang` or `-Compiler llvm` use IL2X's other two ways to build it. The second line chooses the runtime for this PowerShell window. To choose it for the project, write `runtime = il2x` into `addons/godot_il2x/godot_il2x.cfg`. Close the editor before you publish while the project runs on IL2X: the editor holds the game library open.
+
+The first line Godot prints says which runtime runs: `GodotIL2X: Godot Engine v4.8.stable.official, runtime: dotnet`.
+
+A good way to work: build and run on .NET while you write the game, where a build takes seconds and a debugger can attach, and publish with IL2X to test and to export.
+
+## Export a game
+
+Make an export preset for Windows in Godot's export dialog (Project > Export), then:
+
+```powershell
+addons/godot_il2x/tools/publish.ps1 -IL2X <il2x> -Export "Windows Desktop" -Godot <godot>
+addons/godot_il2x/tools/publish.ps1 -Runtime dotnet -Export "Windows Desktop" -Godot <godot>
+```
+
+`"Windows Desktop"` is the name of your preset. The first line exports for IL2X into `export/il2x/`, the second for .NET into `export/dotnet/` (`-ExportDir` names another folder, `-ExportName` another name for the executable, `-ExportDebug` uses Godot's debug template).
+
+- **IL2X:** the folder holds the executable, its `.pck`, `godot_il2x.dll` and `godot_il2x_game.dll` (1.1 MB for the class above). It runs on a PC without .NET.
+- **.NET:** the folder holds the executable, its `.pck`, `godot_il2x.dll`, your assembly, the bindings (5 MB), the loader and a small settings file. The PC that runs it needs the .NET 10 runtime.
+
+Exporting with the button of Godot's export dialog gives only the executable, the `.pck` and `godot_il2x.dll`. The files of the C# runtime are added by the command above, so export with the command.
+
+## The rules
+
+### Classes
+
+- A C# class that derives from a class of Godot (`Node` and everything below it, `Resource`, `RefCounted`, `GodotObject`) is a class of Godot. It has to be `partial`, stand directly in a namespace or in none, and have a constructor without parameters. What cannot be registered is a build error that says why.
+- **The name inside Godot is the name of the class without its namespace**: `Game.Things.Enemy` is `Enemy`. Two classes with one name, or a class named like a class of the engine, are build errors.
+- A C# class may derive from another C# class. An abstract class is known to Godot as a class that cannot be made. A generic class is not a class of Godot, but an abstract one can be the base of classes that are: `class Pool<T> : Node` and `partial class BulletPool : Pool<Bullet>`.
+- Godot makes the instances, also one to read the default values of the properties. So a constructor should only set fields; do the work in `_Ready`.
+- Overriding a virtual method of the engine (`_Ready`, `_Process`, `_PhysicsProcess`, `_Input`, `_Draw`, ...) needs no mark.
+
+### Names
+
+Inside Godot the members of a C# class are named as the engine names its own:
+
+| C# | Inside Godot |
+| --- | --- |
+| property or method `MaxSpeed`, `TakeDamage` | `max_speed`, `take_damage` |
+| signal `HealthChangedEventHandler` | `health_changed` |
+| argument `oldValue` | `old_value` |
+| constant `MaxSpeed`, enum value `WhenPaused` | `MAX_SPEED`, `WHEN_PAUSED` |
+| `HTTPPort`, `V2I` | `http_port`, `v2_i` |
+
+Capital letters and digits split the words mechanically. Where that gives a name you do not want, every attribute takes another one: `[Export(Name = "v2i")]`, `[Signal(Name = "...")]`.
+
+### `[Export]`
+
+`[Export]` is the one mark for what a class gives to Godot. What is not marked stays C# only.
+
+```csharp
+[Export] public float MaxSpeed { get; set; } = 10f;        // a property: max_speed
+[Export(PropertyHint.Range, "0,100,1")] public int Health = 100;
+[Export] public Texture2D? Icon { get; set; }               // a resource, picked in the inspector
+[Export] public Godot.Collections.Array<Node3D> Targets { get; set; } = new();
+
+[ExportGroup("Engine")]
+[Export] public float Power { get; set; }                   // under the heading "Engine"
+
+[Export] public int TakeDamage(int amount, bool critical = false) { ... }   // a method: take_damage(amount, critical = false)
+[Export] public const int MaxLevel = 99;                    // a constant: MyClass.MAX_LEVEL
+[Export] public enum State { Idle, WhenPaused }             // an enum: MyClass.State.WHEN_PAUSED
+```
+
+- **Properties** are shown in the inspector and saved with the scene. The type gives the editor of the value: an enum is a list, a `[Flags]` enum check boxes, a node class a node of the scene, a resource class a resource. A hint (`PropertyHint.Range` and the like) gives another one. `[ExportGroup]`, `[ExportSubgroup]` and `[ExportCategory]` start a heading.
+- A property also gets the methods `get_max_speed()` and `set_max_speed()`. Where a base class has a method of that name already, they are `get_<name>_property()` and `set_<name>_property()`.
+- **Methods** take and return any type the bindings pass. A method Godot cannot call (a type Godot has no value for, `ref`/`out`, `params`, a generic method, two marked methods with one name) is a build error. A default of `null` for text or a collection is the empty value in Godot. An override of an exported `virtual` method needs no mark. `[Export]` on an override of a method of the engine (`_Ready`) is a build error, because Godot calls it already.
+- **Constants** have to be integers, which is all Godot's classes can have. The values of an exported enum are constants of the class, so two enums of one class cannot both have `None`.
+- **An exception** in a method Godot calls is caught and reported in Godot's error output; the call gives nil and the game goes on.
+- `[ExportToolButton("Text")]` on a `Callable` property is a button in the inspector. The class needs `[Tool]`.
+
+### `[Signal]`
+
+```csharp
+[Signal] public delegate void HealthChangedEventHandler(int oldValue, int newValue);
+```
+
+A delegate inside the class whose name ends in `EventHandler`. It gives the signal `health_changed` to Godot, and to C# the event `HealthChanged`, the method `EmitSignalHealthChanged(old, new)` and the name `SignalName.HealthChanged`.
+
+Signals of the engine are C# events as well: `button.Pressed += OnPressed;`. To wait for one: `await ToSignal(timer, Timer.SignalName.Timeout);`.
+
+### `[Tool]`
+
+A class with `[Tool]` runs in the editor too. A class without it runs only in the game: in the editor Godot shows a stand-in that has the exported properties, keeps and saves their values, and runs no C# code.
+
+A class that derives from a class of the editor needs `[Tool]`. One that derives from `EditorPlugin` is a plugin by itself: the editor makes one when it starts, with no `plugin.cfg` and nothing to switch on.
+
+`[Icon("res://icon.svg")]` on a class gives it an icon in the editor.
+
+### `[Rpc]`
+
+```csharp
+[Rpc(MultiplayerApi.RpcMode.AnyPeer, CallLocal = true)]
+public void TakeHit(int damage) { ... }
+```
+
+On a method of a node class, with the options of Godot's own C#. The method is given to Godot without a second mark, and is called with `Rpc("take_hit", 5)`. It cannot be static.
+
+### Doc comments
+
+The `/// <summary>` of a class and of what it exports is what the editor's help shows for it. `<remarks>` is the long description of a class, `<param>` and `<returns>` are added to the description of a method. A `<see cref="..."/>` shows the name as code, not as a link.
+
+### Objects
+
+- One Godot object is one C# object, whoever made it. `GetNode<Spinner>("Spinner")` gives the object with its C# fields, and `is` and `as` work.
+- After `Free()` (or `QueueFree()` once it ran) the C# object still exists, `GodotObject.IsInstanceValid(obj)` is false, and a call into Godot throws `ObjectDisposedException`.
+- `async` and `await` work as in Godot's own C#: after an `await`, a method that started on Godot's main thread is on the main thread again. From another thread, use `CallDeferred` or `GodotSynchronizationContext.Instance.Post(...)` to reach the tree.
+- Packed arrays are C# arrays (`byte[]`, `Vector3[]`) and are copied on the way in and out. `Godot.Collections.Array` and `Dictionary` are references to Godot's own, as in GDScript.
+
+## What is different from Godot's own C#
+
+Code written for Godot's C# mostly reads the same here: the classes, methods, properties, signals, `GD`, `Mathf`, `Variant`, `Callable` and the collections have the same names. The differences:
+
+- **Classes, not scripts.** A `.cs` file is not attached to a node. A class is a node type of its own, picked in the "Create New Node" dialog. There is no "Attach Script" for C#, and Godot's script editor does not open `.cs` files: use your own editor.
+- **Names inside Godot are snake_case.** GDScript, `Call("take_damage")`, signal names in a scene file and animation tracks use `max_speed`, not `MaxSpeed`. Use the generated names to be safe: `MethodName.TakeDamage`, `PropertyName.MaxSpeed`, `SignalName.HealthChanged`.
+- **`[Export]` also marks methods, constants and enums.** In Godot's C# every public method is visible to GDScript; here only what is marked.
+- **Restart the editor after a build** to see changed classes in the editor. There is no reload while it runs.
+- **Building is a command** (`dotnet build`, or `publish.ps1`), not a button of the editor. So is exporting.
+- **There is no `[GlobalClass]`**: every C# class is in the editor's dialogs, a resource class too.
+- Text for a `StringName` or `NodePath` is converted once and kept. Methods that take any number of arguments take them one by one without an array.
+
+## Known limits
+
+- **Windows x64 only.** macOS, Linux and the web are planned, in that order.
+- **No reload in the editor**: a build shows there after a restart.
+- **No hook in Godot's export dialog**: a game is exported with the command.
+- **No debugger setup is provided**, and attaching a .NET debugger to the Godot process is not tested. Under IL2X the game is native code.
+- **IL2X has its own core library**, which is smaller than .NET's, and it has no stack traces. Code that uses reflection, `dynamic`, or a part of .NET it does not have fails at build time (the build uses `--strict`), not in the game. Known today: `Task.WhenAll(a, b)` with separate arguments does not build; pass an array.
+- **On IL2X a call between C# and Godot costs about 25 ns more** than on .NET, in each direction (a thousand calls in a frame: 0.03 ms more).
+- **Left out of the value types:** the OK HSL members of `Color`.
+- **The classes of the engine have no doc comments in C#**: your code editor shows their names and types, not Godot's descriptions.
+- **A class nested in another class** cannot be a class of Godot, and a property made with `_Get` cannot hold nil (nil means "no such property").
+- The classes of the editor cost an exported IL2X game about 70 KB, and your doc comments their length twice; nothing strips them yet.
+
+## This repository
+
+- `addons/godot_il2x/`: the extension. `native/` is the C source of the native library, `managed/` the C# (bindings, source generator, loader), `tools/` the generator of the bindings and `publish.ps1`.
+- `car/`, `main.tscn`: a box car to drive (W/A/S/D, Space brakes, Tab opens the menu of test scenes).
+- `tests/`: the test scenes, about 3,000 checks that have to give the same lines on every runtime. `tests/run.ps1 -Godot <godot> [-Runtime dotnet|il2x]` runs them.
+- `AGENTS.md`: the design decisions, what the bindings cover in detail, and how the tests work.
+
+Code that was ported from Godot is listed in `addons/godot_il2x/THIRD_PARTY_NOTICES.md`.
