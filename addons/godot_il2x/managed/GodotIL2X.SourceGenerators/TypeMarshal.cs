@@ -21,6 +21,10 @@ internal enum MarshalKind
     Struct,
     /// <summary>A class deriving from GodotObject. Godot passes the address of the object.</summary>
     Object,
+    /// <summary>Godot.Collections.Array or Array&lt;T&gt;. Godot passes the address of its array.</summary>
+    Array,
+    /// <summary>Godot.Collections.Dictionary or Dictionary&lt;TKey, TValue&gt;. Godot passes the address of its dictionary.</summary>
+    Dictionary,
 }
 
 /// <summary>
@@ -50,6 +54,9 @@ internal readonly struct TypeMarshal
 
     public bool IsSupported => Kind != MarshalKind.Unsupported;
 
+    /// <summary>True for Array&lt;T&gt; and Dictionary&lt;TKey, TValue&gt;, which wrap the collection Godot passes.</summary>
+    public bool IsGenericCollection => (Kind == MarshalKind.Array || Kind == MarshalKind.Dictionary) && TypeName.IndexOf('<') >= 0;
+
     public static TypeMarshal For(ITypeSymbol type)
     {
         string name = type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
@@ -76,7 +83,15 @@ internal readonly struct TypeMarshal
 
         if (type is INamedTypeSymbol named && IsInBindings(named) && named.ContainingType == null)
         {
-            if (named.TypeKind == TypeKind.Class)
+            if (named.TypeKind == TypeKind.Class && named.ContainingNamespace?.Name == "Collections")
+            {
+                switch (named.Name)
+                {
+                    case "Array": return new TypeMarshal(MarshalKind.Array, name, 28, 0);
+                    case "Dictionary": return new TypeMarshal(MarshalKind.Dictionary, name, 27, 0);
+                }
+            }
+            else if (named.TypeKind == TypeKind.Class)
             {
                 switch (named.Name)
                 {
@@ -160,6 +175,10 @@ internal readonly struct TypeMarshal
             case MarshalKind.NodePath: return Helper + ".ReadNodePath(" + address + ")";
             case MarshalKind.Struct: return "*(" + TypeName + "*)" + address;
             case MarshalKind.Object: return "(" + TypeName + ")" + Helper + ".ReadObject(" + address + ")";
+            case MarshalKind.Array:
+                return IsGenericCollection ? "new " + TypeName + "(" + Helper + ".ReadArray(" + address + "))" : Helper + ".ReadArray(" + address + ")";
+            case MarshalKind.Dictionary:
+                return IsGenericCollection ? "new " + TypeName + "(" + Helper + ".ReadDictionary(" + address + "))" : Helper + ".ReadDictionary(" + address + ")";
             default: return "default";
         }
     }
@@ -179,6 +198,10 @@ internal readonly struct TypeMarshal
             case MarshalKind.NodePath: return Helper + ".WriteNodePath(" + address + ", " + value + ");";
             case MarshalKind.Struct: return "*(" + TypeName + "*)" + address + " = " + value + ";";
             case MarshalKind.Object: return Helper + ".WriteObject(" + address + ", " + value + ");";
+            case MarshalKind.Array:
+                return Helper + ".WriteArray(" + address + ", " + (IsGenericCollection ? "(global::Godot.Collections.Array)(" + value + ")" : value) + ");";
+            case MarshalKind.Dictionary:
+                return Helper + ".WriteDictionary(" + address + ", " + (IsGenericCollection ? "(global::Godot.Collections.Dictionary)(" + value + ")" : value) + ");";
             default: return ";";
         }
     }

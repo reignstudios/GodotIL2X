@@ -21,6 +21,7 @@ const TESTS: Array[String] = [
 	"res://tests/variant/variant_test.tscn",
 	"res://tests/resources/resources_test.tscn",
 	"res://tests/singletons/singletons_test.tscn",
+	"res://tests/collections/collections_test.tscn",
 	"res://tests/math/math_test.tscn",
 	"res://tests/api/api_test.tscn",
 	"res://tests/car/car_test.tscn",

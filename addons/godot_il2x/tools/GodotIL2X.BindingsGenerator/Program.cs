@@ -90,6 +90,8 @@ internal enum Kind
     Enum,
     Object,
     Variant,
+    /// <summary>An Array or a Dictionary, also a typed one: a C# object that holds Godot's value, which is one pointer.</summary>
+    Collection,
 }
 
 /// <summary>A type of the API as the bindings pass it.</summary>
@@ -106,6 +108,12 @@ internal sealed class TypeInfo
     public bool StructOfFloats;
     /// <summary>Objects: the class is reference counted.</summary>
     public bool IsRefCounted;
+    /// <summary>Collections: the class that holds Godot's value ("Godot.Collections.Array").</summary>
+    public string Handle = "";
+    /// <summary>Collections: the C# type is a generic class around <see cref="Handle"/>.</summary>
+    public bool IsGeneric;
+    /// <summary>Collections: the number of the type in Godot's Variant.</summary>
+    public int VariantType;
 }
 
 internal sealed class Parameter
@@ -323,10 +331,7 @@ internal sealed class Generator
             {
                 return "a pointer to memory of the engine (" + "void*, const uint8_t*, ...): later";
             }
-            if (type.StartsWith("typedarray::", StringComparison.Ordinal) || type == "Array")
-            {
-                return "needs Array (step 5)";
-            }
+
             if (type.StartsWith("Packed", StringComparison.Ordinal))
             {
                 return "needs the packed arrays (step 5)";
@@ -417,6 +422,37 @@ internal sealed class Generator
             case "RID":
                 // Written by hand in the bindings: one 64 bit number.
                 return new TypeInfo { Kind = Kind.Struct, CSharp = "Rid" };
+            case "Array":
+                return new TypeInfo { Kind = Kind.Collection, CSharp = ArrayClass, Handle = ArrayClass, VariantType = 28 };
+            case "Dictionary":
+                return new TypeInfo { Kind = Kind.Collection, CSharp = DictionaryClass, Handle = DictionaryClass, VariantType = 27 };
+        }
+
+        const string typedArray = "typedarray::";
+        if (type.StartsWith(typedArray, StringComparison.Ordinal))
+        {
+            TypeInfo element = Resolve(type.Substring(typedArray.Length), null);
+            if (element.Kind == Kind.Unsupported)
+            {
+                return element;
+            }
+            return new TypeInfo { Kind = Kind.Collection, CSharp = ArrayClass + "<" + element.CSharp + ">", Handle = ArrayClass, IsGeneric = true, VariantType = 28 };
+        }
+        const string typedDictionary = "typeddictionary::";
+        if (type.StartsWith(typedDictionary, StringComparison.Ordinal))
+        {
+            string[] parts = type.Substring(typedDictionary.Length).Split(';');
+            TypeInfo key = Resolve(parts[0], null);
+            TypeInfo value = Resolve(parts[1], null);
+            if (key.Kind == Kind.Unsupported)
+            {
+                return key;
+            }
+            if (value.Kind == Kind.Unsupported)
+            {
+                return value;
+            }
+            return new TypeInfo { Kind = Kind.Collection, CSharp = DictionaryClass + "<" + key.CSharp + ", " + value.CSharp + ">", Handle = DictionaryClass, IsGeneric = true, VariantType = 27 };
         }
 
         if (_structs.TryGetValue(type, out JsonElement layout))
@@ -474,6 +510,9 @@ internal sealed class Generator
         }
         return Unsupported("the type " + type + " is not supported yet");
     }
+
+    private const string ArrayClass = "Godot.Collections.Array";
+    private const string DictionaryClass = "Godot.Collections.Dictionary";
 
     private static TypeInfo Unsupported(string reason)
     {
@@ -562,6 +601,14 @@ internal sealed class Generator
                 return false;
             case Kind.Struct:
                 return TryStructDefault(parameter, value);
+            case Kind.Collection:
+                // Every default of the API is an empty one: "[]", "{}", "Array[RID]([])". Null is passed as empty.
+                if (value == "[]" || value == "{}" || (value.StartsWith("Array[", StringComparison.Ordinal) && value.EndsWith("]([])", StringComparison.Ordinal)))
+                {
+                    parameter.Default = "null";
+                    return true;
+                }
+                return false;
             case Kind.Variant:
                 if (value == "null")
                 {
@@ -1009,100 +1056,13 @@ internal sealed class Generator
             return;
         }
 
-        // Each argument becomes a local in the form Godot reads, and Godot gets its address.
-        // Strings are made last, so that nothing can throw between making and destroying them.
         var after = new List<string>();
-        for (int pass = 0; pass < 2; pass++)
+        string argumentsPointer = WriteArguments(text, parameters, after, "");
+        if (returns != null)
         {
-            for (int i = 0; i < parameters.Count; i++)
-            {
-                Parameter parameter = parameters[i];
-                string local = "__arg" + i;
-                if ((parameter.Type.Kind == Kind.String || parameter.Type.Kind == Kind.Variant) != (pass == 1))
-                {
-                    continue;
-                }
-                switch (parameter.Type.Kind)
-                {
-                    case Kind.Bool:
-                        text.AppendLine("            byte " + local + " = (byte)(" + parameter.Name + " ? 1 : 0);");
-                        break;
-                    case Kind.Int:
-                    case Kind.Enum:
-                        text.AppendLine("            long " + local + " = (long)" + parameter.Name + ";");
-                        break;
-                    case Kind.Float:
-                        text.AppendLine("            double " + local + " = " + parameter.Name + ";");
-                        break;
-                    case Kind.String:
-                        text.AppendLine("            nint " + local + " = Marshalling.NewString(" + parameter.Name + ");");
-                        after.Add("Marshalling.DestroyString(" + local + ");");
-                        break;
-                    case Kind.StringName:
-                    case Kind.NodePath:
-                        text.AppendLine("            nint " + local + " = " + parameter.Name + " is null ? 0 : " + parameter.Name + ".NativeValue;");
-                        after.Add("GC.KeepAlive(" + parameter.Name + ");");
-                        break;
-                    case Kind.Struct:
-                        text.AppendLine("            " + parameter.Type.CSharp + " " + local + " = " + parameter.Name + (parameter.NullableFallback != null ? " ?? " + parameter.NullableFallback : "") + ";");
-                        break;
-                    case Kind.Object:
-                        text.AppendLine("            void* " + local + " = GetPtr(" + parameter.Name + ");");
-                        after.Add("GC.KeepAlive(" + parameter.Name + ");");
-                        break;
-                    case Kind.Variant:
-                        text.AppendLine("            NativeVariant " + local + ";");
-                        text.AppendLine("            " + (parameter.NullableFallback != null ? "(" + parameter.Name + " ?? " + parameter.NullableFallback + ")" : parameter.Name) + ".ToNative(&" + local + ");");
-                        after.Add("Native.VariantDestroy(&" + local + ");");
-                        break;
-                }
-            }
+            WriteResultLocal(text, returns);
         }
-        if (parameters.Count > 0)
-        {
-            text.AppendLine("            void** __arguments = stackalloc void*[" + parameters.Count + "];");
-            for (int i = 0; i < parameters.Count; i++)
-            {
-                text.AppendLine("            __arguments[" + i + "] = &__arg" + i + ";");
-            }
-        }
-        string argumentsPointer = parameters.Count > 0 ? "__arguments" : "null";
-
-        if (returns == null)
-        {
-            text.AppendLine("            Native.ObjectMethodBindPtrcall(" + bind + ", __self, " + argumentsPointer + ", null);");
-        }
-        else
-        {
-            switch (returns.Kind)
-            {
-                case Kind.Bool:
-                    text.AppendLine("            byte __result = 0;");
-                    break;
-                case Kind.Int:
-                case Kind.Enum:
-                    text.AppendLine("            long __result = 0;");
-                    break;
-                case Kind.Float:
-                    text.AppendLine("            double __result = 0;");
-                    break;
-                case Kind.String:
-                case Kind.StringName:
-                case Kind.NodePath:
-                    text.AppendLine("            nint __result = 0;");
-                    break;
-                case Kind.Struct:
-                    text.AppendLine("            " + returns.CSharp + " __result = default;");
-                    break;
-                case Kind.Object:
-                    text.AppendLine("            void* __result = null;");
-                    break;
-                case Kind.Variant:
-                    text.AppendLine("            NativeVariant __result = default;");
-                    break;
-            }
-            text.AppendLine("            Native.ObjectMethodBindPtrcall(" + bind + ", __self, " + argumentsPointer + ", &__result);");
-        }
+        text.AppendLine("            Native.ObjectMethodBindPtrcall(" + bind + ", __self, " + argumentsPointer + ", " + (returns == null ? "null" : "&__result") + ");");
         foreach (string line in after)
         {
             text.AppendLine("            " + line);
@@ -1113,46 +1073,210 @@ internal sealed class Generator
         }
         if (returns != null)
         {
-            switch (returns.Kind)
-            {
-                case Kind.Bool:
-                    text.AppendLine("            return __result != 0;");
-                    break;
-                case Kind.Int:
-                case Kind.Enum:
-                    text.AppendLine("            return (" + returns.CSharp + ")__result;");
-                    break;
-                case Kind.Float:
-                    text.AppendLine("            return " + (returns.CSharp == "float" ? "(float)" : "") + "__result;");
-                    break;
-                case Kind.String:
-                    text.AppendLine("            string __text = Marshalling.ToManagedString(&__result);");
-                    text.AppendLine("            Marshalling.DestroyString(__result);");
-                    text.AppendLine("            return __text;");
-                    break;
-                case Kind.StringName:
-                    // The C# object takes over the reference Godot returned.
-                    text.AppendLine("            return new StringName(__result);");
-                    break;
-                case Kind.NodePath:
-                    text.AppendLine("            return new NodePath(__result);");
-                    break;
-                case Kind.Struct:
-                    text.AppendLine("            return __result;");
-                    break;
-                case Kind.Object:
-                    // A reference counted object comes with a reference, which the C# object takes over.
-                    text.AppendLine("            return (" + returns.CSharp + ")" + (returns.IsRefCounted ? "FromNativePtrOwned" : "FromNativePtr") + "(__result);");
-                    break;
-                case Kind.Variant:
-                    text.AppendLine("            return Variant.TakeNative(&__result);");
-                    break;
-            }
+            WriteResultReturn(text, returns, "");
         }
         text.AppendLine("        }");
 
         _methods[label] = new EmittedMethod { CSharpName = csharpName, Returns = returns, Parameters = parameters, IsStatic = isStatic };
         MethodCount++;
+    }
+
+    // ---- Passing values ----
+
+    /// <summary>
+    /// Writes one local per argument, in the form Godot reads, and the array of their
+    /// addresses. Gives back the expression for that array. What has to happen after the
+    /// call is added to <paramref name="after"/>.
+    /// </summary>
+    private static string WriteArguments(StringBuilder text, List<Parameter> parameters, List<string> after, string objectClass)
+    {
+        // What allocates inside Godot is made last (the second pass), so that nothing can
+        // throw between making and destroying it.
+        for (int pass = 0; pass < 2; pass++)
+        {
+            for (int i = 0; i < parameters.Count; i++)
+            {
+                Parameter parameter = parameters[i];
+                string number = i.ToString(CultureInfo.InvariantCulture);
+                string local = "__arg" + number;
+                bool first = pass == 0;
+                switch (parameter.Type.Kind)
+                {
+                    case Kind.Bool:
+                        if (first)
+                        {
+                            text.AppendLine("            byte " + local + " = (byte)(" + parameter.Name + " ? 1 : 0);");
+                        }
+                        break;
+                    case Kind.Int:
+                    case Kind.Enum:
+                        if (first)
+                        {
+                            text.AppendLine("            long " + local + " = (long)" + parameter.Name + ";");
+                        }
+                        break;
+                    case Kind.Float:
+                        if (first)
+                        {
+                            text.AppendLine("            double " + local + " = " + parameter.Name + ";");
+                        }
+                        break;
+                    case Kind.String:
+                        if (!first)
+                        {
+                            text.AppendLine("            nint " + local + " = Marshalling.NewString(" + parameter.Name + ");");
+                            after.Add("Marshalling.DestroyString(" + local + ");");
+                        }
+                        break;
+                    case Kind.StringName:
+                    case Kind.NodePath:
+                        if (first)
+                        {
+                            text.AppendLine("            nint " + local + " = " + parameter.Name + " is null ? 0 : " + parameter.Name + ".NativeValue;");
+                            after.Add("GC.KeepAlive(" + parameter.Name + ");");
+                        }
+                        break;
+                    case Kind.Struct:
+                        if (first)
+                        {
+                            text.AppendLine("            " + parameter.Type.CSharp + " " + local + " = " + parameter.Name + (parameter.NullableFallback != null ? " ?? " + parameter.NullableFallback : "") + ";");
+                        }
+                        break;
+                    case Kind.Object:
+                        if (first)
+                        {
+                            text.AppendLine("            void* " + local + " = " + objectClass + "GetPtr(" + parameter.Name + ");");
+                            after.Add("GC.KeepAlive(" + parameter.Name + ");");
+                        }
+                        break;
+                    case Kind.Variant:
+                        if (!first)
+                        {
+                            text.AppendLine("            NativeVariant " + local + ";");
+                            text.AppendLine("            " + (parameter.NullableFallback != null ? "(" + parameter.Name + " ?? " + parameter.NullableFallback + ")" : parameter.Name) + ".ToNative(&" + local + ");");
+                            after.Add("Native.VariantDestroy(&" + local + ");");
+                        }
+                        break;
+                    case Kind.Collection:
+                    {
+                        // Godot gets the address of the value the C# object holds. Null is passed as an empty one.
+                        string holder = "__holder" + number;
+                        string type = parameter.Type.VariantType.ToString(CultureInfo.InvariantCulture);
+                        if (first)
+                        {
+                            text.AppendLine("            " + parameter.Type.Handle + " " + holder + " = " + (parameter.Type.IsGeneric ? "(" + parameter.Type.Handle + ")" : "") + parameter.Name + ";");
+                            text.AppendLine("            nint " + local + " = " + holder + " is null ? 0 : " + holder + ".NativeValue;");
+                            after.Add("if (" + holder + " is null)");
+                            after.Add("{");
+                            after.Add("    Marshalling.Destroy(" + type + ", &" + local + ");");
+                            after.Add("}");
+                            after.Add("GC.KeepAlive(" + holder + ");");
+                        }
+                        else
+                        {
+                            text.AppendLine("            if (" + holder + " is null)");
+                            text.AppendLine("            {");
+                            text.AppendLine("                " + local + " = Marshalling.NewBuiltin(" + type + ");");
+                            text.AppendLine("            }");
+                        }
+                        break;
+                    }
+                    default:
+                        throw new InvalidOperationException("The generator does not write an argument of the kind " + parameter.Type.Kind + ".");
+                }
+            }
+        }
+        if (parameters.Count == 0)
+        {
+            return "null";
+        }
+        text.AppendLine("            void** __arguments = stackalloc void*[" + parameters.Count.ToString(CultureInfo.InvariantCulture) + "];");
+        for (int i = 0; i < parameters.Count; i++)
+        {
+            string number = i.ToString(CultureInfo.InvariantCulture);
+            text.AppendLine("            __arguments[" + number + "] = &__arg" + number + ";");
+        }
+        return "__arguments";
+    }
+
+    /// <summary>Writes the local "__result" that Godot writes the result of a call into.</summary>
+    private static void WriteResultLocal(StringBuilder text, TypeInfo returns)
+    {
+        switch (returns.Kind)
+        {
+            case Kind.Bool:
+                text.AppendLine("            byte __result = 0;");
+                break;
+            case Kind.Int:
+            case Kind.Enum:
+                text.AppendLine("            long __result = 0;");
+                break;
+            case Kind.Float:
+                text.AppendLine("            double __result = 0;");
+                break;
+            case Kind.String:
+            case Kind.StringName:
+            case Kind.NodePath:
+            case Kind.Collection:
+                // All zero is an empty value of these types, which Godot replaces.
+                text.AppendLine("            nint __result = 0;");
+                break;
+            case Kind.Struct:
+                text.AppendLine("            " + returns.CSharp + " __result = default;");
+                break;
+            case Kind.Object:
+                text.AppendLine("            void* __result = null;");
+                break;
+            case Kind.Variant:
+                text.AppendLine("            NativeVariant __result = default;");
+                break;
+            default:
+                throw new InvalidOperationException("The generator does not write a result of the kind " + returns.Kind + ".");
+        }
+    }
+
+    /// <summary>Writes the return statement that turns "__result" into the C# value.</summary>
+    private static void WriteResultReturn(StringBuilder text, TypeInfo returns, string objectClass)
+    {
+        switch (returns.Kind)
+        {
+            case Kind.Bool:
+                text.AppendLine("            return __result != 0;");
+                break;
+            case Kind.Int:
+            case Kind.Enum:
+                text.AppendLine("            return (" + returns.CSharp + ")__result;");
+                break;
+            case Kind.Float:
+                text.AppendLine("            return " + (returns.CSharp == "float" ? "(float)" : "") + "__result;");
+                break;
+            case Kind.String:
+                text.AppendLine("            string __text = Marshalling.ToManagedString(&__result);");
+                text.AppendLine("            Marshalling.DestroyString(__result);");
+                text.AppendLine("            return __text;");
+                break;
+            case Kind.StringName:
+                // The C# object takes over the reference Godot returned.
+                text.AppendLine("            return new StringName(__result);");
+                break;
+            case Kind.NodePath:
+                text.AppendLine("            return new NodePath(__result);");
+                break;
+            case Kind.Struct:
+                text.AppendLine("            return __result;");
+                break;
+            case Kind.Object:
+                // A reference counted object comes with a reference, which the C# object takes over.
+                text.AppendLine("            return (" + returns.CSharp + ")" + objectClass + (returns.IsRefCounted ? "FromNativePtrOwned" : "FromNativePtr") + "(__result);");
+                break;
+            case Kind.Variant:
+                text.AppendLine("            return Variant.TakeNative(&__result);");
+                break;
+            case Kind.Collection:
+                // The C# object takes over the reference Godot returned: the same array or dictionary, not a copy.
+                text.AppendLine("            return " + (returns.IsGeneric ? "new " + returns.CSharp + "(new " + returns.Handle + "(__result))" : "new " + returns.Handle + "(__result)") + ";");
+                break;
+        }
     }
 
     private static string? Meta(JsonElement element)
@@ -1462,7 +1586,7 @@ internal sealed class Generator
             text.AppendLine("            }");
 
             var after = new List<string>();
-            string argumentsPointer = "null";
+            string argumentsPointer;
             string count = parameters.Count.ToString(CultureInfo.InvariantCulture);
             if (isVararg)
             {
@@ -1482,118 +1606,23 @@ internal sealed class Generator
                 after.Add("    Native.VariantDestroy(&__variants[i]);");
                 after.Add("}");
             }
-            else if (parameters.Count > 0)
+            else
             {
-                for (int i = 0; i < parameters.Count; i++)
-                {
-                    Parameter parameter = parameters[i];
-                    string local = "__arg" + i.ToString(CultureInfo.InvariantCulture);
-                    switch (parameter.Type.Kind)
-                    {
-                        case Kind.Bool:
-                            text.AppendLine("            byte " + local + " = (byte)(" + parameter.Name + " ? 1 : 0);");
-                            break;
-                        case Kind.Int:
-                        case Kind.Enum:
-                            text.AppendLine("            long " + local + " = (long)" + parameter.Name + ";");
-                            break;
-                        case Kind.Float:
-                            text.AppendLine("            double " + local + " = " + parameter.Name + ";");
-                            break;
-                        case Kind.String:
-                            text.AppendLine("            nint " + local + " = Marshalling.NewString(" + parameter.Name + ");");
-                            after.Add("Marshalling.DestroyString(" + local + ");");
-                            break;
-                        case Kind.Struct:
-                            text.AppendLine("            " + parameter.Type.CSharp + " " + local + " = " + parameter.Name + ";");
-                            break;
-                        case Kind.Object:
-                            text.AppendLine("            void* " + local + " = GodotObject.GetPtr(" + parameter.Name + ");");
-                            after.Add("GC.KeepAlive(" + parameter.Name + ");");
-                            break;
-                        case Kind.Variant:
-                            text.AppendLine("            NativeVariant " + local + ";");
-                            text.AppendLine("            " + parameter.Name + ".ToNative(&" + local + ");");
-                            after.Add("Native.VariantDestroy(&" + local + ");");
-                            break;
-                        default:
-                            throw new InvalidOperationException("The utility function " + name + " has an argument of a kind the generator does not write.");
-                    }
-                }
-                text.AppendLine("            void** __arguments = stackalloc void*[" + count + "];");
-                for (int i = 0; i < parameters.Count; i++)
-                {
-                    text.AppendLine("            __arguments[" + i.ToString(CultureInfo.InvariantCulture) + "] = &__arg" + i.ToString(CultureInfo.InvariantCulture) + ";");
-                }
-                argumentsPointer = "__arguments";
+                argumentsPointer = WriteArguments(text, parameters, after, "GodotObject.");
             }
 
-            string resultPointer = "null";
             if (returns != null)
             {
-                resultPointer = "&__result";
-                switch (returns.Kind)
-                {
-                    case Kind.Bool:
-                        text.AppendLine("            byte __result = 0;");
-                        break;
-                    case Kind.Int:
-                    case Kind.Enum:
-                        text.AppendLine("            long __result = 0;");
-                        break;
-                    case Kind.Float:
-                        text.AppendLine("            double __result = 0;");
-                        break;
-                    case Kind.String:
-                        text.AppendLine("            nint __result = 0;");
-                        break;
-                    case Kind.Struct:
-                        text.AppendLine("            " + returns.CSharp + " __result = default;");
-                        break;
-                    case Kind.Object:
-                        text.AppendLine("            void* __result = null;");
-                        break;
-                    case Kind.Variant:
-                        text.AppendLine("            NativeVariant __result = default;");
-                        break;
-                    default:
-                        throw new InvalidOperationException("The utility function " + name + " returns a kind the generator does not write.");
-                }
+                WriteResultLocal(text, returns);
             }
-            text.AppendLine("            " + pointer + "(" + resultPointer + ", " + argumentsPointer + ", " + count + ");");
+            text.AppendLine("            " + pointer + "(" + (returns == null ? "null" : "&__result") + ", " + argumentsPointer + ", " + count + ");");
             foreach (string line in after)
             {
                 text.AppendLine("            " + line);
             }
             if (returns != null)
             {
-                switch (returns.Kind)
-                {
-                    case Kind.Bool:
-                        text.AppendLine("            return __result != 0;");
-                        break;
-                    case Kind.Int:
-                    case Kind.Enum:
-                        text.AppendLine("            return (" + returns.CSharp + ")__result;");
-                        break;
-                    case Kind.Float:
-                        text.AppendLine("            return __result;");
-                        break;
-                    case Kind.String:
-                        text.AppendLine("            string __text = Marshalling.ToManagedString(&__result);");
-                        text.AppendLine("            Marshalling.DestroyString(__result);");
-                        text.AppendLine("            return __text;");
-                        break;
-                    case Kind.Struct:
-                        text.AppendLine("            return __result;");
-                        break;
-                    case Kind.Object:
-                        text.AppendLine("            return (" + returns.CSharp + ")GodotObject.FromNativePtr(__result);");
-                        break;
-                    case Kind.Variant:
-                        text.AppendLine("            return Variant.TakeNative(&__result);");
-                        break;
-                }
+                WriteResultReturn(text, returns, "GodotObject.");
             }
             text.AppendLine("        }");
             MethodCount++;
@@ -1665,7 +1694,7 @@ internal sealed class Generator
             string csharp = Cs(className);
             string? baseName = BaseOf(className);
             text.AppendLine("            global::Godot." + csharp + ".s_classInfo = ClassRegistrar.RegisterEngineClass(\"" + className + "\", " +
-                (baseName == null ? "null" : "global::Godot." + Cs(baseName) + ".s_classInfo") + ", global::Godot." + csharp + ".GodotAdopt);");
+                (baseName == null ? "null" : "global::Godot." + Cs(baseName) + ".s_classInfo") + ", global::Godot." + csharp + ".GodotAdopt, typeof(global::Godot." + csharp + "));");
         }
         text.AppendLine("        }");
         text.AppendLine();
@@ -1675,6 +1704,24 @@ internal sealed class Generator
         text.AppendLine("        public const long RefCountedReferenceHash = " + HashOf("RefCounted", "reference").ToString(CultureInfo.InvariantCulture) + ";");
         text.AppendLine("        public const long RefCountedUnreferenceHash = " + HashOf("RefCounted", "unreference").ToString(CultureInfo.InvariantCulture) + ";");
         text.AppendLine("        public const long RefCountedGetReferenceCountHash = " + HashOf("RefCounted", "get_reference_count").ToString(CultureInfo.InvariantCulture) + ";");
+        text.AppendLine("    }");
+        text.AppendLine();
+        text.AppendLine("    /// <summary>The hashes, in this API, of the methods of the built-in types that the hand-written part of the bindings calls.</summary>");
+        text.AppendLine("    internal static class BuiltinHash");
+        text.AppendLine("    {");
+        foreach (JsonElement builtin in _api.GetProperty("builtin_classes").EnumerateArray())
+        {
+            string name = builtin.GetProperty("name").GetString()!;
+            if ((name != "Array" && name != "Dictionary" && name != "Callable" && name != "Signal" && !name.StartsWith("Packed", StringComparison.Ordinal))
+                || !builtin.TryGetProperty("methods", out JsonElement builtinMethods))
+            {
+                continue;
+            }
+            foreach (JsonElement method in builtinMethods.EnumerateArray())
+            {
+                text.AppendLine("        public const long " + name + "_" + method.GetProperty("name").GetString() + " = " + method.GetProperty("hash").GetInt64().ToString(CultureInfo.InvariantCulture) + ";");
+            }
+        }
         text.AppendLine("    }");
         text.AppendLine("}");
         return text.ToString();

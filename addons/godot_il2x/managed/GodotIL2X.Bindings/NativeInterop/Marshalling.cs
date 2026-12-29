@@ -18,6 +18,20 @@ internal static unsafe class Marshalling
     public const int TypeStringName = 21;
     public const int TypeNodePath = 22;
     public const int TypeObject = 24;
+    public const int TypeCallable = 25;
+    public const int TypeSignal = 26;
+    public const int TypeDictionary = 27;
+    public const int TypeArray = 28;
+    public const int TypePackedByteArray = 29;
+    public const int TypePackedInt32Array = 30;
+    public const int TypePackedInt64Array = 31;
+    public const int TypePackedFloat32Array = 32;
+    public const int TypePackedFloat64Array = 33;
+    public const int TypePackedStringArray = 34;
+    public const int TypePackedVector2Array = 35;
+    public const int TypePackedVector3Array = 36;
+    public const int TypePackedColorArray = 37;
+    public const int TypePackedVector4Array = 38;
     public const int TypeMax = 39;
 
     // Constructor numbers of extension_api.json.
@@ -30,6 +44,8 @@ internal static unsafe class Marshalling
     private static nint[] s_variantFromType = null!;
     private static nint[] s_variantToType = null!;
     private static nint[] s_destructors = null!;
+    private static nint[] s_defaultConstructors = null!;
+    private static nint[] s_copyConstructors = null!;
     private static bool[] s_destructorKnown = null!;
 
     private static delegate* unmanaged[Cdecl]<void*, void> s_stringNameDestroy;
@@ -47,6 +63,8 @@ internal static unsafe class Marshalling
         s_variantToType = new nint[TypeMax];
         s_destructors = new nint[TypeMax];
         s_destructorKnown = new bool[TypeMax];
+        s_defaultConstructors = new nint[TypeMax];
+        s_copyConstructors = new nint[TypeMax];
 
         s_stringNameDestroy = (delegate* unmanaged[Cdecl]<void*, void>)Native.VariantGetPtrDestructor(TypeStringName);
         s_nodePathDestroy = (delegate* unmanaged[Cdecl]<void*, void>)Native.VariantGetPtrDestructor(TypeNodePath);
@@ -96,6 +114,50 @@ internal static unsafe class Marshalling
         {
             ((delegate* unmanaged[Cdecl]<void*, void>)function)(value);
         }
+    }
+
+    // ---- Built-in types that are one pointer: Array, Dictionary, the packed arrays ----
+
+    /// <summary>A new, empty value of a built-in type that is one pointer. The caller destroys it.</summary>
+    public static nint NewBuiltin(int type)
+    {
+        nint function = s_defaultConstructors[type];
+        if (function == 0)
+        {
+            // Constructor 0 of every built-in type takes no arguments.
+            function = (nint)Native.VariantGetPtrConstructor(type, 0);
+            s_defaultConstructors[type] = function;
+        }
+        nint value = 0;
+        ((delegate* unmanaged[Cdecl]<void*, void**, void>)function)(&value, null);
+        return value;
+    }
+
+    /// <summary>
+    /// Another reference to the value at the given address: an Array or a Dictionary shares
+    /// its elements, a packed array shares them until one of the two is changed.
+    /// The caller destroys it.
+    /// </summary>
+    public static nint CopyBuiltin(int type, void* source)
+    {
+        nint value = 0;
+        CopyBuiltin(type, source, &value);
+        return value;
+    }
+
+    /// <summary>As <see cref="CopyBuiltin(int, void*)"/>, for a type of any size, into memory that holds no value yet.</summary>
+    public static void CopyBuiltin(int type, void* source, void* destination)
+    {
+        nint function = s_copyConstructors[type];
+        if (function == 0)
+        {
+            // Constructor 1 of every built-in type copies a value of the same type.
+            function = (nint)Native.VariantGetPtrConstructor(type, 1);
+            s_copyConstructors[type] = function;
+        }
+        void** arguments = stackalloc void*[1];
+        arguments[0] = source;
+        ((delegate* unmanaged[Cdecl]<void*, void**, void>)function)(destination, arguments);
     }
 
     // ---- Calls with a variable number of arguments ----

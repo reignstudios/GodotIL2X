@@ -39,9 +39,11 @@ public static unsafe class ClassRegistrar
     private static Dictionary<nint, ClassInfo> s_engineByNativeName = null!;
     private static List<ClassInfo> s_engineClasses = null!;
     private static List<ClassInfo> s_extensionClasses = null!;
+    private static Dictionary<Type, ClassInfo> s_byType = null!;
 
     internal static void Init()
     {
+        s_byType = new Dictionary<Type, ClassInfo>();
         s_byName = new Dictionary<string, ClassInfo>();
         s_engineByNativeName = new Dictionary<nint, ClassInfo>();
         s_engineClasses = new List<ClassInfo>();
@@ -50,9 +52,10 @@ public static unsafe class ClassRegistrar
 
     // ---- Engine classes ----
 
-    internal static ClassInfo RegisterEngineClass(string name, ClassInfo? baseClass, Func<nint, GodotObject> adopt)
+    internal static ClassInfo RegisterEngineClass(string name, ClassInfo? baseClass, Func<nint, GodotObject> adopt, Type type)
     {
         var info = new ClassInfo(name, baseClass);
+        s_byType[type] = info;
         info.NativeName = Marshalling.NewStringName(name);
         info.Adopt = adopt;
         info.IsRefCounted = name == "RefCounted" || (baseClass != null && baseClass.IsRefCounted);
@@ -89,6 +92,21 @@ public static unsafe class ClassRegistrar
             }
         }
         return best;
+    }
+
+    /// <summary>The Godot class of a C# class: a class of the bindings, or a registered C# class. Null for any other type.</summary>
+    internal static ClassInfo? FindByType(Type type)
+    {
+        return s_byType.TryGetValue(type, out ClassInfo? info) ? info : null;
+    }
+
+    /// <summary>
+    /// Tells the bindings which C# class a registered class is, so that a typed collection of
+    /// it (<c>Array&lt;MyNode&gt;</c>) can name the class to Godot. Called by generated code.
+    /// </summary>
+    public static void BindType(ClassInfo classInfo, Type type)
+    {
+        s_byType[type] = classInfo;
     }
 
     /// <summary>Looks up a method of an engine class. The hash comes from extension_api.json.</summary>
@@ -262,6 +280,7 @@ public static unsafe class ClassRegistrar
         s_engineClasses.Clear();
         s_engineByNativeName.Clear();
         s_byName.Clear();
+        s_byType.Clear();
     }
 
     private static void SetSignature(ClassInfo classInfo, int index, MethodSignature signature)

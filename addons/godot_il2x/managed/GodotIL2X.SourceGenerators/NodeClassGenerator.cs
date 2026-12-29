@@ -396,8 +396,8 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
                     continue;
                 }
                 TypeMarshal marshal = TypeMarshal.For(memberType);
-                // Objects need a class name and a hint in the registration, which is not written yet.
-                if (!marshal.IsSupported || marshal.Kind == MarshalKind.Object)
+                // Objects and typed collections need a class name and a hint in the registration, which is not written yet.
+                if (!marshal.IsSupported || marshal.Kind == MarshalKind.Object || marshal.IsGenericCollection)
                 {
                     diagnostics.Add(new DiagnosticInfo(s_exportType, location, member.Name, memberType.ToDisplayString()));
                     continue;
@@ -473,6 +473,7 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
             .Append(virtuals.Count > 0 ? "GodotCallVirtual" : "null").Append(", ")
             .Append(exports.Count > 0 ? "GodotCallMethod" : "null").Append(", ")
             .Append(isTool ? "true" : "false").AppendLine(");");
+        text.Append(body).Append(Registrar).Append(".BindType(s_godotClassInfo, typeof(").Append(type.Name).AppendLine("));");
         for (int i = 0; i < virtuals.Count; i++)
         {
             text.Append(body).Append(Registrar).Append(".AddVirtual(s_godotClassInfo, ").Append(Literal(virtuals[i].GodotName)).Append(", ").Append(i).AppendLine(");");

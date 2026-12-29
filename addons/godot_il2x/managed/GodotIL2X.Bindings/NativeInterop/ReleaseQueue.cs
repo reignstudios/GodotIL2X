@@ -15,6 +15,8 @@ internal static unsafe class ReleaseQueue
     private const byte KindStringName = 2;
     private const byte KindNodePath = 3;
     private const byte KindVariant = 4;
+    // A value of a built-in type that is one pointer (an Array, a Dictionary): this plus its Variant type.
+    private const byte KindBuiltin = 64;
 
     private struct Entry
     {
@@ -57,6 +59,9 @@ internal static unsafe class ReleaseQueue
     public static void AddNodePath(nint value) => Add(KindNodePath, (ulong)value);
 
     public static void AddVariant(nint value) => Add(KindVariant, (ulong)value);
+
+    /// <summary>A value of a built-in type that is one pointer, such as an Array or a Dictionary.</summary>
+    public static void AddBuiltin(int variantType, nint value) => Add((byte)(KindBuiltin + variantType), (ulong)value);
 
     private static void Add(byte kind, ulong value)
     {
@@ -107,6 +112,13 @@ internal static unsafe class ReleaseQueue
                     break;
                 case KindVariant:
                     NativeVariantOwner.Release((nint)entry.Value);
+                    break;
+                default:
+                    if (entry.Kind >= KindBuiltin)
+                    {
+                        nint value = (nint)entry.Value;
+                        Marshalling.Destroy(entry.Kind - KindBuiltin, &value);
+                    }
                     break;
             }
         }

@@ -37,6 +37,44 @@ public static unsafe class GodotMarshal
         System.GC.KeepAlive(value);
     }
 
+    /// <summary>The Array at <paramref name="source"/>: the same array of Godot, not a copy.</summary>
+    public static Godot.Collections.Array ReadArray(void* source) => Godot.Collections.Array.FromNativeBorrowed(source);
+
+    /// <summary>Replaces the Array at <paramref name="destination"/>. Null is written as an empty array.</summary>
+    public static void WriteArray(void* destination, Godot.Collections.Array? value)
+    {
+        WriteHandle(Marshalling.TypeArray, destination, value is null ? 0 : value.NativeValue);
+        System.GC.KeepAlive(value);
+    }
+
+    /// <summary>The Dictionary at <paramref name="source"/>: the same dictionary of Godot, not a copy.</summary>
+    public static Godot.Collections.Dictionary ReadDictionary(void* source) => Godot.Collections.Dictionary.FromNativeBorrowed(source);
+
+    /// <summary>Replaces the Dictionary at <paramref name="destination"/>. Null is written as an empty dictionary.</summary>
+    public static void WriteDictionary(void* destination, Godot.Collections.Dictionary? value)
+    {
+        WriteHandle(Marshalling.TypeDictionary, destination, value is null ? 0 : value.NativeValue);
+        System.GC.KeepAlive(value);
+    }
+
+    private static void WriteHandle(int type, void* destination, nint value)
+    {
+        // The place may hold nothing yet (all zero), which Godot's destructor of a Dictionary does not accept.
+        if (*(nint*)destination != 0)
+        {
+            Marshalling.Destroy(type, destination);
+            *(nint*)destination = 0;
+        }
+        if (value == 0)
+        {
+            *(nint*)destination = Marshalling.NewBuiltin(type);
+        }
+        else
+        {
+            Marshalling.CopyBuiltin(type, &value, destination);
+        }
+    }
+
     /// <summary>The C# object for the Godot object whose address is stored at <paramref name="source"/>, or null.</summary>
     public static GodotObject? ReadObject(void* source) => GodotObject.FromNativePtr(*(void**)source);
 

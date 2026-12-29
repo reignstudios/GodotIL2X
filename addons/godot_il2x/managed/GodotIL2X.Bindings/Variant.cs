@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics.CodeAnalysis;
 using Godot.NativeInterop;
 
 namespace Godot;
@@ -10,9 +11,9 @@ namespace Godot;
 /// The value is kept on the C# side: a number or a small struct inside this
 /// struct, a string, a name, a path or an object by reference. It becomes a
 /// Variant of Godot only for the time of a call, so a C# <c>Variant</c> owns
-/// nothing inside Godot and needs no <c>Dispose</c>. (The one exception are the
-/// types these bindings have no C# type for yet, such as arrays: for them it
-/// holds a copy of Godot's value, which is released with the C# object.)
+/// nothing inside Godot and needs no <c>Dispose</c>. An array or a dictionary is
+/// held as its C# object, which is a reference to Godot's: nothing is copied.
+/// (A packed array is held as a value of Godot, which is released with the C# object.)
 ///
 /// Conversions to a Variant are implicit, conversions from it explicit:
 /// <c>Variant v = 5; int i = (int)v;</c> or <c>v.AsInt32()</c>. A conversion to
@@ -29,8 +30,8 @@ public readonly unsafe partial struct Variant : IEquatable<Variant>
 
     private readonly Type _type;
     private readonly Payload _payload;
-    // A string, StringName, NodePath or GodotObject; a boxed struct that does not
-    // fit the payload; or a NativeVariantOwner.
+    // A string, StringName, NodePath, GodotObject, Array or Dictionary; a boxed
+    // struct that does not fit the payload; or a NativeVariantOwner.
     private readonly object? _object;
 
     private Variant(Type type, Payload payload, object? obj)
@@ -204,6 +205,20 @@ public readonly unsafe partial struct Variant : IEquatable<Variant>
             case Type.Projection: StructToNative<Projection>(destination); break;
             case Type.Color: StructToNative<Color>(destination); break;
             case Type.Rid: StructToNative<Rid>(destination); break;
+            case Type.Array:
+            {
+                nint array = ((Godot.Collections.Array)_object!).NativeValue;
+                Marshalling.VariantFromType((int)Type.Array)(destination, &array);
+                GC.KeepAlive(_object);
+                break;
+            }
+            case Type.Dictionary:
+            {
+                nint dictionary = ((Godot.Collections.Dictionary)_object!).NativeValue;
+                Marshalling.VariantFromType((int)Type.Dictionary)(destination, &dictionary);
+                GC.KeepAlive(_object);
+                break;
+            }
             default:
                 ((NativeVariantOwner)_object!).CopyTo(destination);
                 break;
@@ -261,8 +276,13 @@ public readonly unsafe partial struct Variant : IEquatable<Variant>
             case Type.Projection: return FromStruct(type, ReadNative<Projection>(type, source));
             case Type.Color: return FromStruct(type, ReadNative<Color>(type, source));
             case Type.Rid: return FromStruct(type, ReadNative<Rid>(type, source));
+            case Type.Array:
+                // The C# object takes over the reference the conversion made: the same array, not a copy.
+                return new Variant(type, default, new Godot.Collections.Array(ReadNative<nint>(type, source)));
+            case Type.Dictionary:
+                return new Variant(type, default, new Godot.Collections.Dictionary(ReadNative<nint>(type, source)));
             default:
-                // A type without a C# type of its own yet: keep a copy of Godot's value.
+                // A type that is kept as Godot's value.
                 return new Variant(type, default, new NativeVariantOwner(source));
         }
     }
@@ -414,7 +434,7 @@ public readonly unsafe partial struct Variant : IEquatable<Variant>
     /// The value as <typeparamref name="T"/>: one of the types a Variant converts
     /// to, or a class of Godot (null when the object is of another class).
     /// </summary>
-    public T As<T>()
+    public T As<[DynamicallyAccessedMembers(Keep.StaticConstructor)] T>()
     {
         if (typeof(T) == typeof(bool)) { return (T)(object)AsBool(); }
         if (typeof(T) == typeof(int)) { return (T)(object)AsInt32(); }
@@ -448,9 +468,9 @@ public readonly unsafe partial struct Variant : IEquatable<Variant>
         if (typeof(T) == typeof(Rid)) { return (T)(object)AsRid(); }
         if (typeof(T) == typeof(StringName)) { return (T)(object)AsStringName()!; }
         if (typeof(T) == typeof(NodePath)) { return (T)(object)AsNodePath()!; }
-        if (_type == Type.Object && _object is T typed)
+        if (TryAsOther(out T other))
         {
-            return typed;
+            return other;
         }
         if (default(T) != null)
         {

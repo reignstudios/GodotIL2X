@@ -37,6 +37,18 @@ internal static unsafe class Native
     /// <summary>Returns void (*)(void *r_return, const void **p_args, int p_count).</summary>
     public static delegate* unmanaged[Cdecl]<void*, long, void*> VariantGetPtrUtilityFunction;
 
+    /// <summary>Returns void (*)(T *p_base, const void **p_args, void *r_return, int p_count): a method of a built-in type.</summary>
+    public static delegate* unmanaged[Cdecl]<int, void*, long, void*> VariantGetPtrBuiltinMethod;
+    /// <summary>void (Variant *p_self, const StringName *p_method, const Variant **p_args, count, Variant *r_ret, GDExtensionCallError *r_error): r_ret is not yet a Variant.</summary>
+    public static delegate* unmanaged[Cdecl]<void*, void*, void**, long, void*, GDExtensionCallError*, void> VariantCall;
+
+    /// <summary>The address of the Variant at an index of an Array. The index must be valid.</summary>
+    public static delegate* unmanaged[Cdecl]<void*, long, void*> ArrayOperatorIndexConst;
+    /// <summary>void (Array *p_self, type, const StringName *p_class_name, const Variant *p_script)</summary>
+    public static delegate* unmanaged[Cdecl]<void*, int, void*, void*, void> ArraySetTyped;
+    /// <summary>void (Dictionary *p_self, key type, key class name, key script, value type, value class name, value script)</summary>
+    public static delegate* unmanaged[Cdecl]<void*, int, void*, void*, int, void*, void*, void> DictionarySetTyped;
+
     public static delegate* unmanaged[Cdecl]<void*, char*, long, void> StringNewWithUtf16CharsAndLen;
     public static delegate* unmanaged[Cdecl]<void*, char*, long, long> StringToUtf16Chars;
     public static delegate* unmanaged[Cdecl]<void*, byte*, long, void> StringNameNewWithUtf8CharsAndLen;
@@ -90,6 +102,12 @@ internal static unsafe class Native
         VariantGetPtrConstructor = (delegate* unmanaged[Cdecl]<int, int, void*>)Proc("variant_get_ptr_constructor");
         VariantGetPtrDestructor = (delegate* unmanaged[Cdecl]<int, void*>)Proc("variant_get_ptr_destructor");
         VariantGetPtrUtilityFunction = (delegate* unmanaged[Cdecl]<void*, long, void*>)Proc("variant_get_ptr_utility_function");
+
+        VariantGetPtrBuiltinMethod = (delegate* unmanaged[Cdecl]<int, void*, long, void*>)Proc("variant_get_ptr_builtin_method");
+        VariantCall = (delegate* unmanaged[Cdecl]<void*, void*, void**, long, void*, GDExtensionCallError*, void>)Proc("variant_call");
+        ArrayOperatorIndexConst = (delegate* unmanaged[Cdecl]<void*, long, void*>)Proc("array_operator_index_const");
+        ArraySetTyped = (delegate* unmanaged[Cdecl]<void*, int, void*, void*, void>)Proc("array_set_typed");
+        DictionarySetTyped = (delegate* unmanaged[Cdecl]<void*, int, void*, void*, int, void*, void*, void>)Proc("dictionary_set_typed");
 
         StringNewWithUtf16CharsAndLen = (delegate* unmanaged[Cdecl]<void*, char*, long, void>)Proc("string_new_with_utf16_chars_and_len");
         StringToUtf16Chars = (delegate* unmanaged[Cdecl]<void*, char*, long, long>)Proc("string_to_utf16_chars");
@@ -148,7 +166,7 @@ internal static unsafe class Native
         return new string((sbyte*)ascii, 0, length);
     }
 
-    private static void* Proc(string name)
+    internal static void* Proc(string name)
     {
         // Interface names are plain ASCII.
         byte* ascii = stackalloc byte[name.Length + 1];
