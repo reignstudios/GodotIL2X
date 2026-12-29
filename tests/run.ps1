@@ -8,11 +8,19 @@ game (with -Exe), headless and at a fixed 60 frames per second, with the user
 argument --selftest. The lines of the run that start with PASS, FAIL or SELFTEST
 must be exactly the lines of tests/expected.txt, and the exit code must be 0.
 
+With -Editor it runs the editor test instead: Godot's editor, headless, with the
+script tests/editor/editor_test.gd, which checks what the editor does with the C#
+classes (a class without [Tool] runs no code there). Its lines start with PASS,
+FAIL or EDITORTEST and are compared with tests/editor/expected.txt.
+
 .EXAMPLE
 tests/run.ps1 -Godot <godot console executable> -Runtime il2x
 
 .EXAMPLE
 tests/run.ps1 -Exe export/il2x/GodotIL2X.exe
+
+.EXAMPLE
+tests/run.ps1 -Godot <godot console executable> -Editor
 #>
 param(
     # The Godot console executable, to run the project. Default: the environment variable GODOT.
@@ -21,15 +29,28 @@ param(
     [string]$Exe,
     # The C# runtime: dotnet or il2x. Default: what the project's settings say.
     [string]$Runtime,
-    # Writes the lines of this run to tests/expected.txt instead of comparing. Look at the diff before committing.
+    # Runs the editor test (tests/editor/editor_test.gd in Godot's editor) instead of the self-test. Not with -Exe.
+    [switch]$Editor,
+    # Writes the lines of this run to the file of expected lines instead of comparing. Look at the diff before committing.
     [switch]$Update
 )
 
 $ErrorActionPreference = 'Stop'
 $projectDir = Split-Path -Parent $PSScriptRoot
 $expectedPath = Join-Path $PSScriptRoot 'expected.txt'
+$linePattern = '^(PASS |FAIL |SELFTEST )'
+$title = 'SELFTEST'
 
-if ($Exe) {
+if ($Editor) {
+    if ($Exe -or -not $Godot) {
+        throw 'The editor test needs the Godot editor: pass -Godot <path of the Godot console executable> or set the environment variable GODOT, and no -Exe.'
+    }
+    $program = $Godot
+    $arguments = @('--headless', '--editor', '--path', $projectDir, '--script', 'res://tests/editor/editor_test.gd')
+    $expectedPath = Join-Path $PSScriptRoot 'editor/expected.txt'
+    $linePattern = '^(PASS |FAIL |EDITORTEST )'
+    $title = 'EDITORTEST'
+} elseif ($Exe) {
     $program = (Resolve-Path $Exe).Path
     $arguments = @('--headless', '--fixed-fps', '60', '--', '--selftest')
 } else {
@@ -54,7 +75,7 @@ try {
 }
 
 $runtimeLine = $output | Where-Object { $_ -like 'GodotIL2X:*' } | Select-Object -First 1
-$actual = @($output | Where-Object { $_ -match '^(PASS |FAIL |SELFTEST )' })
+$actual = @($output | Where-Object { $_ -match $linePattern })
 
 if ($Update) {
     [System.IO.File]::WriteAllLines($expectedPath, [string[]]$actual, (New-Object System.Text.UTF8Encoding($false)))
@@ -79,7 +100,7 @@ Write-Host ($actual | Select-Object -Last 1)
 $ok = $true
 if ($differences.Count -gt 0) {
     $ok = $false
-    Write-Host "The output differs from tests/expected.txt ('<=' is expected, '=>' is this run):"
+    Write-Host "The output differs from $expectedPath ('<=' is expected, '=>' is this run):"
     foreach ($difference in $differences) {
         Write-Host "  $($difference.SideIndicator) $($difference.InputObject)"
     }
@@ -89,8 +110,8 @@ if ($exitCode -ne 0) {
     Write-Host "The exit code is $exitCode, not 0."
 }
 if ($ok) {
-    Write-Host "SELFTEST OK: $($actual.Count) lines, as expected."
+    Write-Host "$title OK: $($actual.Count) lines, as expected."
     exit 0
 }
-Write-Host 'SELFTEST FAILED'
+Write-Host "$title FAILED"
 exit 1

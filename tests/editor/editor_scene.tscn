@@ -1,0 +1,9 @@
+[gd_scene format=3]
+
+[node name="Root" type="Node"]
+
+[node name="WithTool" type="EditorProbeTool" parent="."]
+speed = 5
+
+[node name="Plain" type="EditorProbe" parent="."]
+speed = 12

@@ -1,0 +1,11 @@
+[gd_scene format=3]
+
+[node name="Root" type="KindLeaf"]
+level = 7
+extra = 9
+
+[node name="Spaced" type="KindSpaced" parent="."]
+value = 50
+
+[node name="Number" type="KindOfInt" parent="."]
+shared = 70

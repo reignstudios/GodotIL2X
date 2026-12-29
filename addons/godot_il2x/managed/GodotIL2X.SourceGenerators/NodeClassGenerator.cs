@@ -72,6 +72,16 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         "'{0}' cannot be given to Godot: {1}",
         "GodotIL2X", DiagnosticSeverity.Error, true);
 
+    private static readonly DiagnosticDescriptor s_genericClass = new DiagnosticDescriptor(
+        "GIL2X010", "Generic class derives from a Godot class",
+        "The generic class '{0}' derives from a Godot class and cannot be a class of Godot itself; declare it 'abstract' and derive a class without type parameters from it, which is registered with the members of this one",
+        "GodotIL2X", DiagnosticSeverity.Error, true);
+
+    private static readonly DiagnosticDescriptor s_duplicateName = new DiagnosticDescriptor(
+        "GIL2X011", "Class name is not unique inside Godot",
+        "The class '{0}' cannot be registered: {1}. Inside Godot a class has its name without the namespace, and the name must be unique.",
+        "GodotIL2X", DiagnosticSeverity.Error, true);
+
     private const string SignalSuffix = "EventHandler";
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
@@ -104,6 +114,25 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
             if (seen.Add(result.FullName))
             {
                 classes.Add(result);
+            }
+        }
+
+        // Two classes with one name, in different namespaces.
+        var names = new Dictionary<string, ClassResult>();
+        foreach (ClassResult result in classes)
+        {
+            if (result.RegisterCall == null)
+            {
+                continue;
+            }
+            if (names.TryGetValue(result.Name, out ClassResult? first))
+            {
+                output.ReportDiagnostic(Diagnostic.Create(s_duplicateName, result.Location, result.FullName, "the class '" + first.FullName + "' has the same name"));
+                result.RegisterCall = null;
+            }
+            else
+            {
+                names.Add(result.Name, result);
             }
         }
 
@@ -189,22 +218,33 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         {
             // A generic class cannot be a Godot class. Classes deriving from it are registered,
             // and take its overrides and exported members along.
-            return null;
+            if (type.IsAbstract)
+            {
+                return null;
+            }
+            diagnostics.Add(new DiagnosticInfo(s_genericClass, location, type.Name));
+            return new ClassResult(fullName, type.Name, location, null, null, 0, diagnostics);
         }
         if (type.ContainingType != null)
         {
             diagnostics.Add(new DiagnosticInfo(s_nested, location, type.Name));
-            return new ClassResult(fullName, null, null, 0, diagnostics);
+            return new ClassResult(fullName, type.Name, location, null, null, 0, diagnostics);
         }
         if (!IsPartial(type))
         {
             diagnostics.Add(new DiagnosticInfo(s_notPartial, location, type.Name));
-            return new ClassResult(fullName, null, null, 0, diagnostics);
+            return new ClassResult(fullName, type.Name, location, null, null, 0, diagnostics);
         }
         if (!type.IsAbstract && !type.InstanceConstructors.Any(static constructor => constructor.Parameters.Length == 0))
         {
             diagnostics.Add(new DiagnosticInfo(s_noConstructor, location, type.Name));
-            return new ClassResult(fullName, null, null, 0, diagnostics);
+            return new ClassResult(fullName, type.Name, location, null, null, 0, diagnostics);
+        }
+        if (syntaxContext.SemanticModel.Compilation.GetTypeByMetadataName("Godot." + type.Name) is INamedTypeSymbol engineClass &&
+            TypeMarshal.IsInBindings(engineClass) && TypeMarshal.DerivesFromGodotObject(engineClass))
+        {
+            diagnostics.Add(new DiagnosticInfo(s_duplicateName, location, fullName, "'" + type.Name + "' is the name of a class of the engine"));
+            return new ClassResult(fullName, type.Name, location, null, null, 0, diagnostics);
         }
 
         // The base class as Godot sees it: the nearest registered C# class, or the engine class.
@@ -256,7 +296,7 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
 
         string source = WriteClass(type, baseGodotName, isTool, hidesBaseRegister, virtuals, exports, methods, constants, signals);
         string registerCall = "global::" + fullName + ".GodotRegister();";
-        return new ClassResult(fullName, source, registerCall, depth, diagnostics);
+        return new ClassResult(fullName, type.Name, location, source, registerCall, depth, diagnostics);
     }
 
     private static bool IsPartial(INamedTypeSymbol type)
@@ -615,6 +655,19 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
     }
 
     /// <summary>The methods marked [Export] or [Rpc]: those Godot can call.</summary>
+    /// <summary>True for an override of a method that is given to Godot where it is declared.</summary>
+    private static bool OverridesMarkedMethod(IMethodSymbol method)
+    {
+        for (IMethodSymbol? overridden = method.OverriddenMethod; overridden != null; overridden = overridden.OverriddenMethod)
+        {
+            if (FindAttribute(overridden, "Godot.ExportAttribute") != null || FindAttribute(overridden, "Godot.RpcAttribute") != null)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static List<ExportedMethod> FindMethods(INamedTypeSymbol type, List<INamedTypeSymbol> unregisteredBases, HashSet<string> taken, List<DiagnosticInfo> diagnostics)
     {
         var methods = new List<ExportedMethod>();
@@ -636,6 +689,12 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
                 AttributeData? rpc = FindAttribute(method, "Godot.RpcAttribute");
                 if (export == null && rpc == null)
                 {
+                    continue;
+                }
+                if (OverridesMarkedMethod(method))
+                {
+                    // Godot has the method already, from the class that declares it, and the
+                    // call from there is a virtual call: the mark on an override changes nothing.
                     continue;
                 }
                 Location? location = method.Locations.FirstOrDefault();
@@ -1645,9 +1704,11 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
     /// </summary>
     private sealed class ClassResult : IEquatable<ClassResult>
     {
-        public ClassResult(string fullName, string? source, string? registerCall, int depth, List<DiagnosticInfo> diagnostics)
+        public ClassResult(string fullName, string name, Location? location, string? source, string? registerCall, int depth, List<DiagnosticInfo> diagnostics)
         {
             FullName = fullName;
+            Name = name;
+            Location = location;
             Source = source;
             RegisterCall = registerCall;
             Depth = depth;
@@ -1655,8 +1716,11 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         }
 
         public string FullName { get; }
+        /// <summary>The name without the namespace: the name inside Godot.</summary>
+        public string Name { get; }
+        public Location? Location { get; }
         public string? Source { get; }
-        public string? RegisterCall { get; }
+        public string? RegisterCall { get; set; }
         public int Depth { get; }
         public List<DiagnosticInfo> Diagnostics { get; }
 

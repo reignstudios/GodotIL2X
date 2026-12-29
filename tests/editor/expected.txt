@@ -1,0 +1,19 @@
+PASS editor.runs_in_the_editor
+PASS editor.plain.is_made
+PASS editor.plain.runs_no_code
+PASS editor.plain.has_the_default_values
+PASS editor.plain.lists_its_properties
+PASS editor.plain.keeps_a_value
+PASS editor.plain.scene_stores_what_differs
+PASS editor.plain.scene_gives_it_back
+PASS editor.tool.runs_its_code
+PASS editor.tool.method
+PASS editor.tool.button_is_listed
+PASS editor.tool.button_runs
+PASS editor.scene.opens
+PASS editor.scene.tool_class_runs
+PASS editor.scene.plain_class_does_not_run
+PASS editor.scene.plain_class_keeps_its_values
+PASS editor.scene.icon_of_the_class
+PASS editor.scene.no_icon_is_the_one_of_the_base_class
+EDITORTEST passed=18 failed=0
