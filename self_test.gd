@@ -29,18 +29,23 @@ const TESTS: Array[String] = [
 	"res://tests/virtuals/virtuals_test.tscn",
 	"res://tests/pointers/pointers_test.tscn",
 	"res://tests/classes/classes_test.tscn",
+	"res://tests/async/async_test.tscn",
 	"res://tests/math/math_test.tscn",
 	"res://tests/api/api_test.tscn",
 	"res://tests/car/car_test.tscn",
 	"res://tests/menu/menu_test.tscn",
 ]
 
-## A scene that has not finished after this many frames has failed.
+## A scene that has not finished after this many frames, and this much time, has failed.
+## Both, because without a window a frame takes no time, and a test that waits for a
+## timer or for another thread needs real time.
 const MAX_FRAMES := 2000
+const MAX_MSEC := 30000
 
 var _index := -1
 var _scene: Node
 var _frames := 0
+var _started_msec := 0
 var _passed := 0
 var _failed := 0
 
@@ -68,8 +73,8 @@ func _process(_delta: float) -> void:
 	if _scene.get("finished") == true:
 		_report(str(_scene.get("results")))
 		_stop()
-	elif _frames > MAX_FRAMES:
-		_report("FAIL %s.finished: the scene did not finish in %d frames" % [_name_of(TESTS[_index]), MAX_FRAMES])
+	elif _frames > MAX_FRAMES and Time.get_ticks_msec() - _started_msec > MAX_MSEC:
+		_report("FAIL %s.finished: the scene did not finish in %d frames and %d seconds" % [_name_of(TESTS[_index]), MAX_FRAMES, MAX_MSEC / 1000])
 		_stop()
 
 
@@ -80,6 +85,7 @@ func _start(path: String) -> void:
 		return
 	_scene = packed.instantiate()
 	_frames = 0
+	_started_msec = Time.get_ticks_msec()
 	add_child(_scene)
 
 

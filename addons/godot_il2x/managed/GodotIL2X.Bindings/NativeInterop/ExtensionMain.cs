@@ -112,6 +112,7 @@ public static unsafe class ExtensionMain
             if (level == LevelScene)
             {
                 ReleaseQueue.Open();
+                GodotSynchronizationContext.Install();
                 ClassRegistrar.Init();
                 ValueTypes.Check();
                 EngineClasses.Register();
@@ -142,6 +143,7 @@ public static unsafe class ExtensionMain
             }
             else if (level == LevelScene)
             {
+                GodotSynchronizationContext.Uninstall();
                 ReleaseQueue.Close();
                 NativeVariantOwner.ReleaseAll();
                 BuiltinHandles.ReleaseAll();
@@ -166,6 +168,7 @@ public static unsafe class ExtensionMain
         try
         {
             ReleaseQueue.Drain();
+            GodotSynchronizationContext.ExecutePending();
         }
         catch (Exception exception)
         {
