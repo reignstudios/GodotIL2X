@@ -66,6 +66,12 @@ internal sealed class ValueShape
                         shape.Hint = isFlags ? HintFlags : HintEnum;
                         shape.HintString = EnumLabels(type);
                     }
+                    // An exported enum of a registered C# class is an enum of that class inside Godot.
+                    if (NodeClassGenerator.ExportedEnumName(type) is string enumName)
+                    {
+                        shape.ClassName = enumName;
+                        shape.Usage |= isFlags ? UsageClassIsBitfield : UsageClassIsEnum;
+                    }
                     break;
                 }
 

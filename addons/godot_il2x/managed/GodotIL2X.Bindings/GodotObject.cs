@@ -72,6 +72,21 @@ public unsafe partial class GodotObject : IDisposable
     // the same object was still queued: it took over that wrapper's tie and reference.
     private bool _tookOverTie;
 
+    /// <summary>
+    /// The names inside Godot of the methods a C# class gives to Godot with [Export], for
+    /// <c>Call</c>, <c>CallDeferred</c> and <c>new Callable(obj, MethodName.X)</c>. The source
+    /// generator writes one into every registered C# class. (Classes of the engine have none:
+    /// their methods are called directly.)
+    /// </summary>
+    public class MethodName
+    {
+    }
+
+    /// <summary>The names inside Godot of the exported properties of a C# class, for <c>Get</c> and <c>Set</c>.</summary>
+    public class PropertyName
+    {
+    }
+
     /// <summary>Creates the Godot object together with the C# object.</summary>
     public GodotObject()
     {
@@ -105,6 +120,10 @@ public unsafe partial class GodotObject : IDisposable
         callbacks.ReferenceCallback = &BindingReference;
         Native.ObjectSetInstanceBinding(ptr, Native.Library, (void*)GCHandle.ToIntPtr(_bindingHandle), &callbacks);
         AddTie(ptr, _isRefCounted);
+        if (info.Rpcs != null)
+        {
+            ClassRegistrar.ConfigureRpcs(this, info.Rpcs);
+        }
 
         bool notify = true;
         if (ReferenceEquals(t_engineCreating, info))

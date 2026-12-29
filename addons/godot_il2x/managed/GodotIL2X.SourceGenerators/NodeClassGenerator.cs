@@ -62,6 +62,16 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         "'{0}' is not a signal: {1}",
         "GodotIL2X", DiagnosticSeverity.Error, true);
 
+    private static readonly DiagnosticDescriptor s_methodShape = new DiagnosticDescriptor(
+        "GIL2X008", "Exported method cannot be registered",
+        "The method '{0}' cannot be given to Godot: {1}",
+        "GodotIL2X", DiagnosticSeverity.Error, true);
+
+    private static readonly DiagnosticDescriptor s_constantShape = new DiagnosticDescriptor(
+        "GIL2X009", "Exported constant or enum cannot be registered",
+        "'{0}' cannot be given to Godot: {1}",
+        "GodotIL2X", DiagnosticSeverity.Error, true);
+
     private const string SignalSuffix = "EventHandler";
 
     public void Initialize(IncrementalGeneratorInitializationContext context)
@@ -240,9 +250,11 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         bool isTool = FindAttribute(type, "Godot.ToolAttribute") != null;
         HashSet<string> taken = TakenNames(type);
         List<ExportedMember> exports = FindExports(type, unregisteredBases, isTool, taken, diagnostics);
+        List<ExportedMethod> methods = FindMethods(type, unregisteredBases, taken, diagnostics);
+        List<ExportedConstant> constants = FindConstants(type, unregisteredBases, diagnostics);
         List<SignalInfo> signals = FindSignals(type, diagnostics);
 
-        string source = WriteClass(type, baseGodotName, isTool, hidesBaseRegister, virtuals, exports, signals);
+        string source = WriteClass(type, baseGodotName, isTool, hidesBaseRegister, virtuals, exports, methods, constants, signals);
         string registerCall = "global::" + fullName + ".GodotRegister();";
         return new ClassResult(fullName, source, registerCall, depth, diagnostics);
     }
@@ -407,8 +419,23 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
                     {
                         taken.Add("p:" + Normalize(member.Name));
                     }
+                    else if (member is IEventSymbol && member.DeclaredAccessibility == Accessibility.Public)
+                    {
+                        // A signal: Godot lets no method of a class below have its name.
+                        taken.Add("m:" + Normalize(member.Name));
+                    }
                 }
-                else if (FindAttribute(member, "Godot.ExportAttribute") is AttributeData export)
+                else if (member is IMethodSymbol && FindAttribute(member, "Godot.ExportAttribute") == null && FindAttribute(member, "Godot.RpcAttribute") != null)
+                {
+                    taken.Add("m:" + Normalize(GodotNaming.Member(member.Name)));
+                }
+                else if (member is INamedTypeSymbol { TypeKind: TypeKind.Delegate } signal && FindAttribute(signal, "Godot.SignalAttribute") is AttributeData signalAttribute &&
+                    signal.Name.EndsWith(SignalSuffix, StringComparison.Ordinal))
+                {
+                    taken.Add("m:" + Normalize(GivenName(signalAttribute) ?? GodotNaming.Member(signal.Name.Substring(0, signal.Name.Length - SignalSuffix.Length))));
+                }
+                else if (FindAttribute(member, "Godot.ExportAttribute") is AttributeData export && member is IFieldSymbol or IPropertySymbol or IMethodSymbol &&
+                    !(member is IFieldSymbol { IsConst: true }))
                 {
                     string name = GivenName(export) ?? GodotNaming.Member(member.Name);
                     if (member is IMethodSymbol)
@@ -477,7 +504,12 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
                         diagnostics.Add(new DiagnosticInfo(s_exportShape, location, member.Name, "[ExportToolButton] belongs on a property with a getter"));
                         continue;
                     }
-                    if (field.IsReadOnly || field.IsConst)
+                    if (field.IsConst)
+                    {
+                        // A constant of the class: see FindConstants.
+                        continue;
+                    }
+                    if (field.IsReadOnly)
                     {
                         diagnostics.Add(new DiagnosticInfo(s_exportShape, location, member.Name, "a read-only field cannot be set by Godot"));
                         continue;
@@ -582,6 +614,359 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         return exports;
     }
 
+    /// <summary>The methods marked [Export] or [Rpc]: those Godot can call.</summary>
+    private static List<ExportedMethod> FindMethods(INamedTypeSymbol type, List<INamedTypeSymbol> unregisteredBases, HashSet<string> taken, List<DiagnosticInfo> diagnostics)
+    {
+        var methods = new List<ExportedMethod>();
+        var names = new HashSet<string>();
+        var owners = new List<INamedTypeSymbol>(unregisteredBases);
+        owners.Reverse();
+        owners.Add(type);
+
+        foreach (INamedTypeSymbol owner in owners)
+        {
+            bool inherited = !SymbolEqualityComparer.Default.Equals(owner, type);
+            foreach (ISymbol member in owner.GetMembers())
+            {
+                if (member is not IMethodSymbol method)
+                {
+                    continue;
+                }
+                AttributeData? export = FindAttribute(method, "Godot.ExportAttribute");
+                AttributeData? rpc = FindAttribute(method, "Godot.RpcAttribute");
+                if (export == null && rpc == null)
+                {
+                    continue;
+                }
+                Location? location = method.Locations.FirstOrDefault();
+                string? problem = null;
+                if (method.MethodKind != MethodKind.Ordinary)
+                {
+                    problem = "only an ordinary method can be exported";
+                }
+                else if (method.IsGenericMethod)
+                {
+                    problem = "Godot cannot call a generic method";
+                }
+                else if (method.IsAbstract && inherited)
+                {
+                    problem = "it is abstract in a base class that is not itself a registered class; mark the override";
+                }
+                else if (inherited && method.DeclaredAccessibility == Accessibility.Private)
+                {
+                    problem = "it is private in a base class that is not itself a registered class";
+                }
+                else if (IsEngineVirtual(method))
+                {
+                    problem = "it overrides a virtual method of the engine, which Godot calls already";
+                }
+                else if (export != null && HasPropertyArguments(export))
+                {
+                    problem = "on a method [Export] takes only 'Name': a hint or a usage belongs to a property";
+                }
+                else if (rpc != null && method.IsStatic)
+                {
+                    problem = "[Rpc] needs a method of a node, not a static method";
+                }
+                else if (rpc != null && !DerivesFromEngineClass(type, "Node"))
+                {
+                    problem = "[Rpc] needs a class that derives from Node";
+                }
+                if (problem != null)
+                {
+                    diagnostics.Add(new DiagnosticInfo(s_methodShape, location, method.Name, problem));
+                    continue;
+                }
+
+                var exported = new ExportedMethod(method.Name, (export != null ? GivenName(export) : null) ?? GodotNaming.Member(method.Name), method.IsStatic);
+                exported.Owner = method.IsStatic ? owner.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat) : "self";
+                foreach (IParameterSymbol parameter in method.Parameters)
+                {
+                    TypeMarshal marshal = TypeMarshal.For(parameter.Type);
+                    if (parameter.IsParams)
+                    {
+                        problem = "Godot cannot call a C# method with 'params'; take a Godot.Collections.Array instead";
+                    }
+                    else if (parameter.RefKind != RefKind.None)
+                    {
+                        problem = "the parameter '" + parameter.Name + "' is passed by reference ('ref', 'out' or 'in')";
+                    }
+                    else if (!marshal.IsSupported)
+                    {
+                        problem = "Godot has no value of the type '" + parameter.Type.ToDisplayString() + "' of the parameter '" + parameter.Name + "'";
+                    }
+                    if (problem != null)
+                    {
+                        break;
+                    }
+                    var argument = new MethodArgument(GodotNaming.Member(parameter.Name), marshal, ValueShape.Of(parameter.Type, false));
+                    if (parameter.HasExplicitDefaultValue)
+                    {
+                        argument.Default = DefaultExpression(parameter, marshal);
+                    }
+                    exported.Arguments.Add(argument);
+                }
+                if (problem == null && !method.ReturnsVoid)
+                {
+                    TypeMarshal marshal = TypeMarshal.For(method.ReturnType);
+                    if (!marshal.IsSupported)
+                    {
+                        problem = "Godot has no value of the return type '" + method.ReturnType.ToDisplayString() + "'";
+                    }
+                    else
+                    {
+                        exported.Returns = marshal;
+                        exported.ReturnShape = ValueShape.Of(method.ReturnType, false);
+                    }
+                }
+                if (problem == null && !names.Add(exported.GodotName))
+                {
+                    problem = "another exported method has the name '" + exported.GodotName + "' inside Godot already (Godot has no overloads; give one of them another name with [Export(Name = \"...\")])";
+                }
+                if (problem == null && !taken.Add("m:" + Normalize(exported.GodotName)))
+                {
+                    problem = "inside Godot the name '" + exported.GodotName + "' is taken already: by a method or signal of a base class, or by the accessor of an exported property of this class";
+                }
+                if (problem != null)
+                {
+                    diagnostics.Add(new DiagnosticInfo(s_methodShape, location, method.Name, problem));
+                    continue;
+                }
+
+                if (rpc != null)
+                {
+                    exported.IsRpc = true;
+                    exported.RpcMode = rpc.ConstructorArguments.Length > 0 ? ValueShape.ToInt64(rpc.ConstructorArguments[0].Value) : 2;
+                    exported.RpcTransferMode = 2;
+                    foreach (KeyValuePair<string, TypedConstant> named in rpc.NamedArguments)
+                    {
+                        switch (named.Key)
+                        {
+                            case "CallLocal":
+                                exported.RpcCallLocal = named.Value.Value is bool callLocal && callLocal;
+                                break;
+                            case "TransferMode":
+                                exported.RpcTransferMode = ValueShape.ToInt64(named.Value.Value);
+                                break;
+                            case "TransferChannel":
+                                exported.RpcChannel = ValueShape.ToInt64(named.Value.Value);
+                                break;
+                        }
+                    }
+                }
+                methods.Add(exported);
+            }
+        }
+        return methods;
+    }
+
+    /// <summary>True for an override of one of the engine's virtual methods (_Ready and the like).</summary>
+    private static bool IsEngineVirtual(IMethodSymbol method)
+    {
+        if (!method.IsOverride)
+        {
+            return false;
+        }
+        IMethodSymbol root = method;
+        while (root.OverriddenMethod != null)
+        {
+            root = root.OverriddenMethod;
+        }
+        return TypeMarshal.IsInBindings(root);
+    }
+
+    private static bool DerivesFromEngineClass(INamedTypeSymbol type, string godotName)
+    {
+        for (INamedTypeSymbol? current = type; current != null; current = current.BaseType)
+        {
+            if (TypeMarshal.IsInBindings(current) && EngineClassName(current) == godotName)
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>True when [Export] was given a hint, a hint string or a usage, which only a property has.</summary>
+    private static bool HasPropertyArguments(AttributeData export)
+    {
+        if (export.ConstructorArguments.Length > 0 && ValueShape.ToInt64(export.ConstructorArguments[0].Value) != 0)
+        {
+            return true;
+        }
+        if (export.ConstructorArguments.Length > 1 && export.ConstructorArguments[1].Value is string hintString && hintString.Length > 0)
+        {
+            return true;
+        }
+        foreach (KeyValuePair<string, TypedConstant> named in export.NamedArguments)
+        {
+            if (named.Key == "Usage")
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// <summary>The C# expression of the Variant that holds the default value of a parameter.</summary>
+    private static string DefaultExpression(IParameterSymbol parameter, TypeMarshal marshal)
+    {
+        const string VariantType = "global::Godot.Variant";
+        string typeName = parameter.Type.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        object? value = parameter.ExplicitDefaultValue;
+        if (marshal.Kind == MarshalKind.Variant)
+        {
+            // Only "default" can be written for a Variant.
+            return "default(" + VariantType + ")";
+        }
+        if (value == null)
+        {
+            // null for a class (Godot gets its empty value for text or a collection), "default" for a struct.
+            return parameter.Type.IsReferenceType ? "default(" + VariantType + ")" : VariantType + ".From<" + typeName + ">(default(" + typeName + "))";
+        }
+        string literal;
+        switch (value)
+        {
+            case float single:
+                literal = float.IsNaN(single) ? "float.NaN" : float.IsPositiveInfinity(single) ? "float.PositiveInfinity" : float.IsNegativeInfinity(single) ? "float.NegativeInfinity" :
+                    single.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "f";
+                break;
+            case double number:
+                literal = double.IsNaN(number) ? "double.NaN" : double.IsPositiveInfinity(number) ? "double.PositiveInfinity" : double.IsNegativeInfinity(number) ? "double.NegativeInfinity" :
+                    number.ToString("R", System.Globalization.CultureInfo.InvariantCulture) + "d";
+                break;
+            default:
+                literal = SymbolDisplay.FormatPrimitive(value, true, false);
+                break;
+        }
+        return VariantType + ".From<" + typeName + ">(unchecked((" + typeName + ")(" + literal + ")))";
+    }
+
+    /// <summary>
+    /// The name inside Godot of an enum that is declared in a registered C# class and marked
+    /// [Export] ("MyNode.State"), or null for any other enum.
+    /// </summary>
+    internal static string? ExportedEnumName(ITypeSymbol type)
+    {
+        if (type.TypeKind != TypeKind.Enum || type.ContainingType is not INamedTypeSymbol owner || !IsRegisteredClass(owner) ||
+            FindAttribute(type, "Godot.ExportAttribute") is not AttributeData export)
+        {
+            return null;
+        }
+        return owner.Name + "." + (GivenName(export) ?? type.Name);
+    }
+
+    /// <summary>The constants and enums of the class that are marked [Export].</summary>
+    private static List<ExportedConstant> FindConstants(INamedTypeSymbol type, List<INamedTypeSymbol> unregisteredBases, List<DiagnosticInfo> diagnostics)
+    {
+        var constants = new List<ExportedConstant>();
+        var names = new HashSet<string>();
+        var enumNames = new HashSet<string>();
+        var owners = new List<INamedTypeSymbol>(unregisteredBases);
+        owners.Reverse();
+        owners.Add(type);
+
+        foreach (INamedTypeSymbol owner in owners)
+        {
+            foreach (ISymbol member in owner.GetMembers())
+            {
+                AttributeData? export = FindAttribute(member, "Godot.ExportAttribute");
+                if (export == null)
+                {
+                    continue;
+                }
+                Location? location = member.Locations.FirstOrDefault();
+                if (member is IFieldSymbol { IsConst: true } field)
+                {
+                    if (HasPropertyArguments(export))
+                    {
+                        diagnostics.Add(new DiagnosticInfo(s_constantShape, location, member.Name, "on a constant [Export] takes only 'Name'"));
+                        continue;
+                    }
+                    if (!IsIntegerConstant(field.Type) || field.ConstantValue == null)
+                    {
+                        diagnostics.Add(new DiagnosticInfo(s_constantShape, location, member.Name, "a constant of a class of Godot is an integer, and this one is of the type '" + field.Type.ToDisplayString() + "'"));
+                        continue;
+                    }
+                    string name = GivenName(export) ?? GodotNaming.Constant(member.Name);
+                    if (!names.Add(name))
+                    {
+                        diagnostics.Add(new DiagnosticInfo(s_constantShape, location, member.Name, "the class has a constant '" + name + "' inside Godot already"));
+                        continue;
+                    }
+                    constants.Add(new ExportedConstant("", name, ValueShape.ToInt64(field.ConstantValue), false));
+                }
+                else if (member is INamedTypeSymbol { TypeKind: TypeKind.Enum } nested)
+                {
+                    if (!SymbolEqualityComparer.Default.Equals(owner, type))
+                    {
+                        diagnostics.Add(new DiagnosticInfo(s_constantShape, location, member.Name, "an exported enum has to be declared in the registered class itself, not in a base class that is not registered"));
+                        continue;
+                    }
+                    if (HasPropertyArguments(export))
+                    {
+                        diagnostics.Add(new DiagnosticInfo(s_constantShape, location, member.Name, "on an enum [Export] takes only 'Name'"));
+                        continue;
+                    }
+                    string enumName = GivenName(export) ?? nested.Name;
+                    if (!enumNames.Add(enumName))
+                    {
+                        diagnostics.Add(new DiagnosticInfo(s_constantShape, location, member.Name, "the class has an enum '" + enumName + "' inside Godot already"));
+                        continue;
+                    }
+                    bool isFlags = nested.GetAttributes().Any(static attribute => attribute.AttributeClass?.ToDisplayString() == "System.FlagsAttribute");
+                    var values = new List<ExportedConstant>();
+                    string? clash = null;
+                    foreach (ISymbol valueMember in nested.GetMembers())
+                    {
+                        if (valueMember is not IFieldSymbol { IsConst: true, ConstantValue: not null } value)
+                        {
+                            continue;
+                        }
+                        AttributeData? valueExport = FindAttribute(value, "Godot.ExportAttribute");
+                        string valueName = (valueExport != null ? GivenName(valueExport) : null) ?? GodotNaming.Constant(value.Name);
+                        if (!names.Add(valueName))
+                        {
+                            clash = valueName;
+                            break;
+                        }
+                        values.Add(new ExportedConstant(enumName, valueName, ValueShape.ToInt64(value.ConstantValue), isFlags));
+                    }
+                    if (clash != null)
+                    {
+                        // Inside Godot the values of an enum are constants of the class, so their names are the class's.
+                        diagnostics.Add(new DiagnosticInfo(s_constantShape, location, member.Name, "the class has a constant '" + clash + "' inside Godot already (the values of an enum are constants of the class; give one another name with [Export(Name = \"...\")])"));
+                        continue;
+                    }
+                    constants.AddRange(values);
+                }
+            }
+        }
+        return constants;
+    }
+
+    private static bool IsIntegerConstant(ITypeSymbol type)
+    {
+        if (type.TypeKind == TypeKind.Enum)
+        {
+            return true;
+        }
+        switch (type.SpecialType)
+        {
+            case SpecialType.System_SByte:
+            case SpecialType.System_Byte:
+            case SpecialType.System_Int16:
+            case SpecialType.System_UInt16:
+            case SpecialType.System_Int32:
+            case SpecialType.System_UInt32:
+            case SpecialType.System_Int64:
+            case SpecialType.System_UInt64:
+                return true;
+            default:
+                return false;
+        }
+    }
+
     /// <summary>The name an attribute gives its member inside Godot (<c>Name = "..."</c>), or null for the usual one.</summary>
     internal static string? GivenName(AttributeData attribute)
     {
@@ -612,8 +997,7 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         var signals = new List<SignalInfo>();
         foreach (INamedTypeSymbol nested in type.GetTypeMembers())
         {
-            if (nested.TypeKind != TypeKind.Delegate ||
-                !nested.GetAttributes().Any(static attribute => attribute.AttributeClass?.ToDisplayString() == "Godot.SignalAttribute"))
+            if (nested.TypeKind != TypeKind.Delegate || FindAttribute(nested, "Godot.SignalAttribute") is not AttributeData signalAttribute)
             {
                 continue;
             }
@@ -661,7 +1045,7 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
                 diagnostics.Add(new DiagnosticInfo(s_signalShape, location, nested.Name, "the type '" + unsupported + "' cannot be an argument of a signal"));
                 continue;
             }
-            signals.Add(new SignalInfo(name, GodotNaming.Member(name), nested.Name, parameters));
+            signals.Add(new SignalInfo(name, GivenName(signalAttribute) ?? GodotNaming.Member(name), nested.Name, parameters));
         }
         return signals;
     }
@@ -683,7 +1067,7 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         return null;
     }
 
-    private static string WriteClass(INamedTypeSymbol type, string baseGodotName, bool isTool, bool hidesBaseRegister, List<VirtualMethod> virtuals, List<ExportedMember> exports, List<SignalInfo> signals)
+    private static string WriteClass(INamedTypeSymbol type, string baseGodotName, bool isTool, bool hidesBaseRegister, List<VirtualMethod> virtuals, List<ExportedMember> exports, List<ExportedMethod> methods, List<ExportedConstant> constants, List<SignalInfo> signals)
     {
         var text = new StringBuilder();
         text.AppendLine("// <auto-generated/>");
@@ -720,7 +1104,7 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
             .Append(Literal(baseGodotName)).Append(", ")
             .Append(type.IsAbstract ? "null" : "GodotCreate").Append(", ")
             .Append(virtuals.Count > 0 ? "GodotCallVirtual" : "null").Append(", ")
-            .Append(exports.Count > 0 ? "GodotCallMethod" : "null").Append(", ")
+            .Append(exports.Count + methods.Count > 0 ? "GodotCallMethod" : "null").Append(", ")
             .Append(isTool ? "true" : "false").AppendLine(");");
         text.Append(body).Append(Registrar).Append(".BindType(s_godotClassInfo, typeof(").Append(type.Name).AppendLine("));");
         for (int i = 0; i < virtuals.Count; i++)
@@ -749,6 +1133,37 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
             text.Append(body).Append(Registrar).Append(".AddProperty(s_godotClassInfo, ").Append(export.Shape.Expression(export.GodotName)).Append(", ")
                 .Append(Literal(export.Getter)).Append(", ").Append(Literal(export.Setter)).Append(", ")
                 .Append(i * 2).Append(", ").Append(export.HasSetter ? i * 2 + 1 : -1).AppendLine(");");
+        }
+        for (int i = 0; i < methods.Count; i++)
+        {
+            ExportedMethod method = methods[i];
+            var arguments = new StringBuilder();
+            var defaults = new StringBuilder();
+            foreach (MethodArgument argument in method.Arguments)
+            {
+                arguments.Append(arguments.Length > 0 ? ", " : "").Append(argument.Shape.Expression(argument.GodotName));
+                if (argument.Default != null)
+                {
+                    defaults.Append(defaults.Length > 0 ? ", " : "").Append(argument.Default);
+                }
+            }
+            text.Append(body).Append(Registrar).Append(".AddMethod(s_godotClassInfo, ").Append(Literal(method.GodotName)).Append(", ")
+                .Append(exports.Count * 2 + i).Append(", ").Append(method.IsStatic ? "true" : "false").Append(", ")
+                .Append(method.Returns != null ? "true" : "false").Append(", ")
+                .Append(method.ReturnShape != null ? method.ReturnShape.Expression("") : "default").Append(", ")
+                .Append(arguments.Length > 0 ? "new global::Godot.NativeInterop.ValueInfo[] { " + arguments + " }" : "global::System.Array.Empty<global::Godot.NativeInterop.ValueInfo>()").Append(", ")
+                .Append(defaults.Length > 0 ? "new global::Godot.Variant[] { " + defaults + " }" : "global::System.Array.Empty<global::Godot.Variant>()").AppendLine(");");
+            if (method.IsRpc)
+            {
+                text.Append(body).Append(Registrar).Append(".AddRpc(s_godotClassInfo, ").Append(Literal(method.GodotName)).Append(", ")
+                    .Append(method.RpcMode).Append(", ").Append(method.RpcCallLocal ? "true" : "false").Append(", ")
+                    .Append(method.RpcTransferMode).Append(", ").Append(method.RpcChannel).AppendLine(");");
+            }
+        }
+        foreach (ExportedConstant constant in constants)
+        {
+            text.Append(body).Append(Registrar).Append(".AddConstant(s_godotClassInfo, ").Append(Literal(constant.EnumName)).Append(", ")
+                .Append(Literal(constant.Name)).Append(", ").Append(constant.Value).Append("L, ").Append(constant.IsBitfield ? "true" : "false").AppendLine(");");
         }
         foreach (SignalInfo signal in signals)
         {
@@ -816,10 +1231,10 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
             text.Append(member).AppendLine("}");
         }
 
-        if (exports.Count > 0)
+        if (exports.Count + methods.Count > 0)
         {
             text.AppendLine();
-            text.Append(member).AppendLine("// Godot gets or sets an exported member. The values are at the given addresses.");
+            text.Append(member).AppendLine("// Godot gets or sets an exported member, or calls an exported method. The values are at the given addresses.");
             text.Append(member).Append("private static unsafe void GodotCallMethod(").Append(ObjectType).AppendLine(" instance, int index, void** arguments, void* result)");
             text.Append(member).AppendLine("{");
             text.Append(body).Append(type.Name).Append(" self = (").Append(type.Name).AppendLine(")instance;");
@@ -839,9 +1254,33 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
                 text.Append(statement).Append("self.").Append(export.Name).Append(" = ").Append(export.Marshal.Read("arguments[0]")).AppendLine(";");
                 text.Append(statement).AppendLine("break;");
             }
+            for (int i = 0; i < methods.Count; i++)
+            {
+                ExportedMethod method = methods[i];
+                var call = new StringBuilder();
+                call.Append(method.Owner).Append(".@").Append(method.Name).Append('(');
+                for (int p = 0; p < method.Arguments.Count; p++)
+                {
+                    call.Append(p > 0 ? ", " : "").Append(method.Arguments[p].Marshal.Read("arguments[" + p + "]"));
+                }
+                call.Append(')');
+                text.Append(caseIndent).Append("case ").Append(exports.Count * 2 + i).Append(": // ").AppendLine(method.GodotName);
+                if (method.Returns is TypeMarshal returns)
+                {
+                    text.Append(statement).AppendLine(returns.Write("result", call.ToString()));
+                }
+                else
+                {
+                    text.Append(statement).Append(call).AppendLine(";");
+                }
+                text.Append(statement).AppendLine("break;");
+            }
             text.Append(body).AppendLine("}");
             text.Append(member).AppendLine("}");
         }
+
+        WriteNames(text, type, member, body, "MethodName", "methods this class gives to Godot, for Call and Callable", methods.Select(static m => (m.Name, m.GodotName)));
+        WriteNames(text, type, member, body, "PropertyName", "exported properties of this class, for Get and Set", exports.Select(static e => (e.Name, e.GodotName)));
 
         if (signals.Count > 0)
         {
@@ -854,6 +1293,30 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
             text.AppendLine("}");
         }
         return text.ToString();
+    }
+
+    /// <summary>A nested class with the names inside Godot of members of the class, on top of that of the base class.</summary>
+    private static void WriteNames(StringBuilder text, INamedTypeSymbol type, string member, string body, string className, string what, IEnumerable<(string Name, string GodotName)> names)
+    {
+        if (type.GetTypeMembers(className).Length > 0 || type.GetMembers(className).Length > 0)
+        {
+            // The class has a member of that name of its own.
+            return;
+        }
+        string baseType = type.BaseType!.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat);
+        var seen = new HashSet<string>();
+        text.AppendLine();
+        text.Append(member).Append("/// <summary>The names inside Godot of the ").Append(what).AppendLine(".</summary>");
+        text.Append(member).Append("public new class ").Append(className).Append(" : ").Append(baseType).Append('.').AppendLine(className);
+        text.Append(member).AppendLine("{");
+        foreach ((string name, string godotName) in names)
+        {
+            if (seen.Add(name))
+            {
+                text.Append(body).Append("public static readonly global::Godot.StringName @").Append(name).Append(" = ").Append(Literal(godotName)).AppendLine(";");
+            }
+        }
+        text.Append(member).AppendLine("}");
     }
 
     /// <summary>For each [Signal] delegate: the name of the signal, the event and the typed emit method.</summary>
@@ -946,6 +1409,63 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         public string DeclaringType { get; }
         public List<TypeMarshal> Parameters { get; }
         public TypeMarshal? Returns { get; }
+    }
+
+    private sealed class ExportedMethod
+    {
+        public ExportedMethod(string name, string godotName, bool isStatic)
+        {
+            Name = name;
+            GodotName = godotName;
+            IsStatic = isStatic;
+        }
+
+        public string Name { get; }
+        public string GodotName { get; }
+        public bool IsStatic { get; }
+        /// <summary>What the call goes through: "self", or the class of a static method.</summary>
+        public string Owner { get; set; } = "self";
+        public List<MethodArgument> Arguments { get; } = new List<MethodArgument>();
+        public TypeMarshal? Returns { get; set; }
+        public ValueShape? ReturnShape { get; set; }
+        public bool IsRpc { get; set; }
+        public long RpcMode { get; set; }
+        public bool RpcCallLocal { get; set; }
+        public long RpcTransferMode { get; set; }
+        public long RpcChannel { get; set; }
+    }
+
+    private sealed class MethodArgument
+    {
+        public MethodArgument(string godotName, TypeMarshal marshal, ValueShape shape)
+        {
+            GodotName = godotName;
+            Marshal = marshal;
+            Shape = shape;
+        }
+
+        public string GodotName { get; }
+        public TypeMarshal Marshal { get; }
+        public ValueShape Shape { get; }
+        /// <summary>The C# expression of the default value as a Variant, or null for an argument that must be given.</summary>
+        public string? Default { get; set; }
+    }
+
+    private sealed class ExportedConstant
+    {
+        public ExportedConstant(string enumName, string name, long value, bool isBitfield)
+        {
+            EnumName = enumName;
+            Name = name;
+            Value = value;
+            IsBitfield = isBitfield;
+        }
+
+        /// <summary>The enum of the class the constant is a value of, or "" for a constant on its own.</summary>
+        public string EnumName { get; }
+        public string Name { get; }
+        public long Value { get; }
+        public bool IsBitfield { get; }
     }
 
     private sealed class SignalInfo

@@ -67,6 +67,19 @@ public sealed class ClassInfo
 
     /// <summary>StringNames this class owns besides its own name.</summary>
     internal List<nint>? OwnedNames;
+
+    /// <summary>C# node classes: the methods other peers may call, of this class and of its C# base classes. Null when there are none.</summary>
+    internal List<RpcMethod>? Rpcs;
+}
+
+/// <summary>A method marked [Rpc]: what <c>Node.rpc_config</c> is told about it for every new instance.</summary>
+internal sealed class RpcMethod
+{
+    public string Name = "";
+    public long Mode;
+    public bool CallLocal;
+    public long TransferMode;
+    public long Channel;
 }
 
 /// <summary>

@@ -172,7 +172,7 @@ internal sealed class Generator
     private StringBuilder? _forward;
 
     // Classes that hand-written parts of the bindings use (GetNode, GD.Load, PackedScene.Instantiate, ...).
-    private static readonly string[] s_alwaysWritten = { "Node", "RefCounted", "Resource", "ResourceLoader", "PackedScene" };
+    private static readonly string[] s_alwaysWritten = { "Node", "RefCounted", "Resource", "ResourceLoader", "PackedScene", "MultiplayerAPI", "MultiplayerPeer" };
 
     public int ClassCount => _order.Count;
     public int MethodCount { get; private set; }

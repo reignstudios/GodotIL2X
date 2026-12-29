@@ -37,8 +37,17 @@ namespace Godot.NativeInterop
 namespace Godot
 {
     /// <summary>
-    /// Shows a field or property of a C# class in Godot's inspector and saves it
-    /// with the scene or resource. The Godot name is the C# name in snake_case.
+    /// The one mark for what a C# class gives to Godot. What is not marked stays C# only.
+    /// The name inside Godot is the C# name in snake_case; <see cref="Name"/> gives another.
+    /// <list type="bullet">
+    /// <item>On a field or property: a property of Godot, shown in the inspector and saved
+    /// with the scene or resource.</item>
+    /// <item>On a method (of an object or static, public or not): a method scripts and the
+    /// editor can call. A hint or a usage has no meaning there and is a build error.</item>
+    /// <item>On a constant of an integer type: a constant of the class (<c>MAX_SPEED</c>).</item>
+    /// <item>On an enum declared inside the class: an enum of the class (<c>MyNode.State.IDLE</c>);
+    /// with <c>[Flags]</c> a set of flags.</item>
+    /// </list>
     ///
     /// The type says how the inspector edits the value: an enum is a list to pick from, a
     /// [Flags] enum a set of check boxes, a node or resource class a slot for that class,
@@ -46,7 +55,7 @@ namespace Godot
     /// <c>[Export(PropertyHint.Range, "0,10,0.1")]</c>. On a typed array the hint is that
     /// of its elements.
     /// </summary>
-    [AttributeUsage(AttributeTargets.Field | AttributeTargets.Property)]
+    [AttributeUsage(AttributeTargets.Field | AttributeTargets.Property | AttributeTargets.Method | AttributeTargets.Enum)]
     public sealed class ExportAttribute : Attribute
     {
         public ExportAttribute(PropertyHint hint = PropertyHint.None, string hintString = "")
@@ -150,6 +159,33 @@ namespace Godot
     [AttributeUsage(AttributeTargets.Delegate)]
     public sealed class SignalAttribute : Attribute
     {
+        /// <summary>The name inside Godot, in place of the C# name in snake_case.</summary>
+        public string Name { get; set; } = "";
+    }
+
+    /// <summary>
+    /// On a method of a node class: other peers of a multiplayer game may call it
+    /// (<c>Rpc("take_damage", 5)</c>). The options are those of GDScript's <c>@rpc</c> and of
+    /// Godot's own C#. The method is given to Godot as with <see cref="ExportAttribute">[Export]</see>,
+    /// which it does not need as well.
+    /// </summary>
+    [AttributeUsage(AttributeTargets.Method)]
+    public sealed class RpcAttribute : Attribute
+    {
+        public RpcAttribute(MultiplayerApi.RpcMode mode = MultiplayerApi.RpcMode.Authority)
+        {
+            Mode = mode;
+        }
+
+        /// <summary>Who may call: only the authority of the node (the default), or any peer.</summary>
+        public MultiplayerApi.RpcMode Mode { get; }
+
+        /// <summary>True when the call also runs on the peer that makes it.</summary>
+        public bool CallLocal { get; set; }
+
+        public MultiplayerPeer.TransferModeEnum TransferMode { get; set; } = MultiplayerPeer.TransferModeEnum.Reliable;
+
+        public int TransferChannel { get; set; }
     }
 
     /// <summary>

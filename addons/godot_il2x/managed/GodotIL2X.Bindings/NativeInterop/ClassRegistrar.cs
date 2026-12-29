@@ -161,6 +161,10 @@ public static unsafe class ClassRegistrar
         info.Methods = new List<MethodSignature?>();
         info.OwnedNames = new List<nint>();
         info.ExtensionIndex = s_extensionClasses.Count;
+        if (baseClass.Rpcs != null)
+        {
+            info.Rpcs = new List<RpcMethod>(baseClass.Rpcs);
+        }
 
         GDExtensionClassCreationInfo6 creation = default;
         creation.IsAbstract = (byte)(factory == null ? 1 : 0);
@@ -298,6 +302,35 @@ public static unsafe class ClassRegistrar
         Marshalling.DestroyStringName(nativeName);
     }
 
+    /// <summary>
+    /// Says that other peers of a multiplayer game may call a registered method of the class.
+    /// Every new instance tells its node so (<c>Node.rpc_config</c>).
+    /// </summary>
+    public static void AddRpc(ClassInfo classInfo, string name, long mode, bool callLocal, long transferMode, long channel)
+    {
+        classInfo.Rpcs ??= new List<RpcMethod>();
+        classInfo.Rpcs.Add(new RpcMethod { Name = name, Mode = mode, CallLocal = callLocal, TransferMode = transferMode, Channel = channel });
+    }
+
+    /// <summary>A new instance of a C# class with [Rpc] methods: tells the node about them.</summary>
+    internal static void ConfigureRpcs(GodotObject instance, List<RpcMethod> rpcs)
+    {
+        if (instance is not Node node)
+        {
+            return;
+        }
+        for (int i = 0; i < rpcs.Count; i++)
+        {
+            RpcMethod rpc = rpcs[i];
+            using var config = new Collections.Dictionary();
+            config["rpc_mode"] = rpc.Mode;
+            config["transfer_mode"] = rpc.TransferMode;
+            config["call_local"] = rpc.CallLocal;
+            config["channel"] = rpc.Channel;
+            node.RpcConfig(rpc.Name, config);
+        }
+    }
+
     private static void RegisterMethod(ClassInfo classInfo, string name, int index, uint flags, bool hasReturn, ValueInfo returns, ValueInfo[] arguments, Variant[] defaults)
     {
         int count = arguments.Length;
@@ -329,7 +362,31 @@ public static unsafe class ClassRegistrar
         void** defaultPointers = stackalloc void*[defaults.Length + 1];
         for (int i = 0; i < defaults.Length; i++)
         {
-            defaults[i].ToNative(&nativeDefaults[i]);
+            int type = arguments[count - defaults.Length + i].Type;
+            if (defaults[i].VariantType == Variant.Type.Nil && type != 0 && type != Marshalling.TypeObject)
+            {
+                // A C# default of null for text or a collection: Godot has no null there, it gets the empty value.
+                // (Godot turns nil into the text "<null>", so the empty text is made from empty text.)
+                NativeVariant source;
+                if (type == 4 || type == 21 || type == 22)
+                {
+                    Variant.From<string>("").ToNative(&source);
+                }
+                else
+                {
+                    Native.VariantNewNil(&source);
+                }
+                ValueSlot empty = default;
+                Marshalling.VariantToType(type)(&empty, &source);
+                Marshalling.VariantFromType(type)(&nativeDefaults[i], &empty);
+                Marshalling.Destroy(type, &empty);
+                Native.VariantDestroy(&source);
+                defaults[i] = Variant.FromNative(&nativeDefaults[i]);
+            }
+            else
+            {
+                defaults[i].ToNative(&nativeDefaults[i]);
+            }
             defaultPointers[i] = &nativeDefaults[i];
         }
 
@@ -699,7 +756,8 @@ public static unsafe class ClassRegistrar
         catch (Exception exception)
         {
             ErrorReporting.Report(exception, "a method of a C# class");
-            error->Error = CallErrorInvalidMethod;
+            // The exception is reported; to the caller the method returned nothing.
+            error->Error = CallOk;
         }
     }
 }
