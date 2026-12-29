@@ -57,6 +57,37 @@ public static unsafe class GodotMarshal
         System.GC.KeepAlive(value);
     }
 
+    /// <summary>
+    /// A new C# array with a copy of the elements of the packed array at <paramref name="source"/>.
+    /// <paramref name="type"/> is the Variant type of the packed array whose elements are <typeparamref name="T"/>.
+    /// </summary>
+    public static T[] ReadPackedArray<T>(int type, void* source) where T : unmanaged
+    {
+        return PackedArrays.ToArray<T>(type, (NativePacked*)source);
+    }
+
+    /// <summary>Replaces the packed array at <paramref name="destination"/> by one with a copy of the elements. Null is written as an empty one.</summary>
+    public static void WritePackedArray<T>(int type, void* destination, T[]? value) where T : unmanaged
+    {
+        NativePacked packed = PackedArrays.New<T>(type, value);
+        Marshalling.Destroy(type, destination);
+        *(NativePacked*)destination = packed;
+    }
+
+    /// <summary>A new C# array with the strings of the PackedStringArray at <paramref name="source"/>.</summary>
+    public static string[] ReadPackedStringArray(void* source)
+    {
+        return PackedArrays.ToStringArray((NativePacked*)source);
+    }
+
+    /// <summary>Replaces the PackedStringArray at <paramref name="destination"/>. Null is written as an empty one.</summary>
+    public static void WritePackedStringArray(void* destination, string[]? value)
+    {
+        NativePacked packed = PackedArrays.New(value);
+        Marshalling.Destroy(Marshalling.TypePackedStringArray, destination);
+        *(NativePacked*)destination = packed;
+    }
+
     private static void WriteHandle(int type, void* destination, nint value)
     {
         // The place may hold nothing yet (all zero), which Godot's destructor of a Dictionary does not accept.

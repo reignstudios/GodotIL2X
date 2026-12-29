@@ -103,6 +103,16 @@ public readonly unsafe partial struct Variant
             case Godot.Collections.Array array: return CreateFrom(array);
             case Godot.Collections.Dictionary dictionary: return CreateFrom(dictionary);
             case IVariantSource source: return source.ToVariant();
+            case byte[] bytes: return CreateFrom(bytes);
+            case int[] ints: return CreateFrom(ints);
+            case long[] longs: return CreateFrom(longs);
+            case float[] floats: return CreateFrom(floats);
+            case double[] doubles: return CreateFrom(doubles);
+            case string[] strings: return CreateFrom(strings);
+            case Vector2[] vectors2: return CreateFrom(vectors2);
+            case Vector3[] vectors3: return CreateFrom(vectors3);
+            case Color[] colors: return CreateFrom(colors);
+            case Vector4[] vectors4: return CreateFrom(vectors4);
         }
         throw new InvalidOperationException("A Variant cannot be made from the type " + typeof(T).Name + ".");
     }
@@ -148,6 +158,11 @@ public readonly unsafe partial struct Variant
         if (default(T) != null)
         {
             return Type.Nil;
+        }
+        Type packed = PackedTypeOf<T>();
+        if (packed != Type.Nil)
+        {
+            return packed;
         }
         if (GenericConversion<T>.VariantType == Type.Nil)
         {
@@ -219,6 +234,12 @@ public readonly unsafe partial struct Variant
         }
         if (default(T) == null)
         {
+            Type packed = PackedTypeOf<T>();
+            if (packed != Type.Nil)
+            {
+                result = (T)AsPacked(packed);
+                return true;
+            }
             Func<Variant, T>? convert = GenericConversion<T>.FromVariant;
             if (convert == null)
             {

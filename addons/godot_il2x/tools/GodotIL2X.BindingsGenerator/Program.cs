@@ -92,6 +92,8 @@ internal enum Kind
     Variant,
     /// <summary>An Array or a Dictionary, also a typed one: a C# object that holds Godot's value, which is one pointer.</summary>
     Collection,
+    /// <summary>A packed array: a C# array as a result, a span as an argument, copied on the way.</summary>
+    Packed,
 }
 
 /// <summary>A type of the API as the bindings pass it.</summary>
@@ -112,8 +114,12 @@ internal sealed class TypeInfo
     public string Handle = "";
     /// <summary>Collections: the C# type is a generic class around <see cref="Handle"/>.</summary>
     public bool IsGeneric;
-    /// <summary>Collections: the number of the type in Godot's Variant.</summary>
+    /// <summary>Collections and packed arrays: the number of the type in Godot's Variant.</summary>
     public int VariantType;
+    /// <summary>Packed arrays: the C# type of one element.</summary>
+    public string Element = "";
+    /// <summary>The C# type of a parameter, where that is not <see cref="CSharp"/>: a span for a packed array.</summary>
+    public string? CSharpParameter;
 }
 
 internal sealed class Parameter
@@ -332,10 +338,7 @@ internal sealed class Generator
                 return "a pointer to memory of the engine (" + "void*, const uint8_t*, ...): later";
             }
 
-            if (type.StartsWith("Packed", StringComparison.Ordinal))
-            {
-                return "needs the packed arrays (step 5)";
-            }
+
             return "needs " + type + " (step 5)";
         }
         if (reason.StartsWith("signals are", StringComparison.Ordinal))
@@ -428,6 +431,11 @@ internal sealed class Generator
                 return new TypeInfo { Kind = Kind.Collection, CSharp = DictionaryClass, Handle = DictionaryClass, VariantType = 27 };
         }
 
+        if (s_packedArrays.TryGetValue(type, out (int VariantType, string Element) packed))
+        {
+            return new TypeInfo { Kind = Kind.Packed, CSharp = packed.Element + "[]", CSharpParameter = "ReadOnlySpan<" + packed.Element + ">", Element = packed.Element, VariantType = packed.VariantType };
+        }
+
         const string typedArray = "typedarray::";
         if (type.StartsWith(typedArray, StringComparison.Ordinal))
         {
@@ -510,6 +518,15 @@ internal sealed class Generator
         }
         return Unsupported("the type " + type + " is not supported yet");
     }
+
+    /// <summary>The packed array types: the number of the type in Godot's Variant, and the C# type of an element.</summary>
+    private static readonly Dictionary<string, (int VariantType, string Element)> s_packedArrays = new Dictionary<string, (int, string)>
+    {
+        { "PackedByteArray", (29, "byte") }, { "PackedInt32Array", (30, "int") }, { "PackedInt64Array", (31, "long") },
+        { "PackedFloat32Array", (32, "float") }, { "PackedFloat64Array", (33, "double") }, { "PackedStringArray", (34, "string") },
+        { "PackedVector2Array", (35, "Vector2") }, { "PackedVector3Array", (36, "Vector3") }, { "PackedColorArray", (37, "Color") },
+        { "PackedVector4Array", (38, "Vector4") },
+    };
 
     private const string ArrayClass = "Godot.Collections.Array";
     private const string DictionaryClass = "Godot.Collections.Dictionary";
@@ -606,6 +623,14 @@ internal sealed class Generator
                 if (value == "[]" || value == "{}" || (value.StartsWith("Array[", StringComparison.Ordinal) && value.EndsWith("]([])", StringComparison.Ordinal)))
                 {
                     parameter.Default = "null";
+                    return true;
+                }
+                return false;
+            case Kind.Packed:
+                // Every default of the API is an empty one: "PackedByteArray()".
+                if (value.StartsWith("Packed", StringComparison.Ordinal) && value.EndsWith("Array()", StringComparison.Ordinal))
+                {
+                    parameter.Default = "default";
                     return true;
                 }
                 return false;
@@ -934,7 +959,8 @@ internal sealed class Generator
             {
                 signature.Append(", ");
             }
-            signature.Append(parameter.Type.CSharp);
+            // A virtual method gets its arguments from Godot, as the C# arrays they are read into.
+            signature.Append(isVirtual ? parameter.Type.CSharp : parameter.Type.CSharpParameter ?? parameter.Type.CSharp);
             if (parameter.NullableFallback != null)
             {
                 signature.Append('?');
@@ -1008,7 +1034,8 @@ internal sealed class Generator
             var call = new StringBuilder("Marshalling.CallVararg(" + bind + ", __self, \"" + label + "\", args, " + parameters.Count);
             foreach (Parameter parameter in parameters)
             {
-                call.Append(", ").Append(parameter.Type.Kind == Kind.Enum ? "(Variant)(long)" + parameter.Name : "(Variant)" + parameter.Name);
+                call.Append(", ").Append(parameter.Type.Kind == Kind.Enum ? "(Variant)(long)" + parameter.Name
+                    : parameter.Type.Kind == Kind.Packed ? "Variant.CreateFrom(" + parameter.Name + ")" : "(Variant)" + parameter.Name);
             }
             call.Append(")");
             text.AppendLine("            Variant __result = " + call + ";");
@@ -1181,6 +1208,17 @@ internal sealed class Generator
                         }
                         break;
                     }
+                    case Kind.Packed:
+                        // Godot gets a packed array of its own with a copy of the elements.
+                        if (!first)
+                        {
+                            string type = parameter.Type.VariantType.ToString(CultureInfo.InvariantCulture);
+                            text.AppendLine("            NativePacked " + local + " = " + (parameter.Type.Element == "string"
+                                ? "PackedArrays.New(" + parameter.Name + ")"
+                                : "PackedArrays.New<" + parameter.Type.Element + ">(" + type + ", " + parameter.Name + ")") + ";");
+                            after.Add("Marshalling.Destroy(" + type + ", &" + local + ");");
+                        }
+                        break;
                     default:
                         throw new InvalidOperationException("The generator does not write an argument of the kind " + parameter.Type.Kind + ".");
                 }
@@ -1230,6 +1268,9 @@ internal sealed class Generator
             case Kind.Variant:
                 text.AppendLine("            NativeVariant __result = default;");
                 break;
+            case Kind.Packed:
+                text.AppendLine("            NativePacked __result = default;");
+                break;
             default:
                 throw new InvalidOperationException("The generator does not write a result of the kind " + returns.Kind + ".");
         }
@@ -1275,6 +1316,12 @@ internal sealed class Generator
             case Kind.Collection:
                 // The C# object takes over the reference Godot returned: the same array or dictionary, not a copy.
                 text.AppendLine("            return " + (returns.IsGeneric ? "new " + returns.CSharp + "(new " + returns.Handle + "(__result))" : "new " + returns.Handle + "(__result)") + ";");
+                break;
+            case Kind.Packed:
+                // A new C# array with a copy of the elements; Godot's packed array is given back.
+                text.AppendLine("            return " + (returns.Element == "string"
+                    ? "PackedArrays.TakeStringArray(&__result)"
+                    : "PackedArrays.TakeArray<" + returns.Element + ">(" + returns.VariantType.ToString(CultureInfo.InvariantCulture) + ", &__result)") + ";");
                 break;
         }
     }
@@ -1568,7 +1615,7 @@ internal sealed class Generator
             var signature = new StringBuilder();
             foreach (Parameter parameter in parameters)
             {
-                signature.Append(signature.Length > 0 ? ", " : "").Append(parameter.Type.CSharp).Append(' ').Append(parameter.Name);
+                signature.Append(signature.Length > 0 ? ", " : "").Append(parameter.Type.CSharpParameter ?? parameter.Type.CSharp).Append(' ').Append(parameter.Name);
             }
             if (isVararg)
             {
@@ -1660,6 +1707,7 @@ internal sealed class Generator
             string csharp = Naming.Struct(entry.Key);
             text.AppendLine("            Check(\"" + csharp + "\", sizeof(global::Godot." + csharp + "), " + _structSizes[entry.Key].ToString(CultureInfo.InvariantCulture) + ");");
         }
+        text.AppendLine("            Check(\"NativePacked\", sizeof(NativePacked), " + _structSizes["PackedByteArray"].ToString(CultureInfo.InvariantCulture) + ");");
         text.AppendLine("        }");
         text.AppendLine();
         text.AppendLine("        private static void Check(string name, int size, int godotSize)");

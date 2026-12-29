@@ -25,6 +25,10 @@ internal enum MarshalKind
     Array,
     /// <summary>Godot.Collections.Dictionary or Dictionary&lt;TKey, TValue&gt;. Godot passes the address of its dictionary.</summary>
     Dictionary,
+    /// <summary>A C# array that stands for a packed array of numbers or value types, such as byte[] or Vector3[]. It is copied.</summary>
+    PackedArray,
+    /// <summary>string[], which stands for a PackedStringArray. It is copied.</summary>
+    PackedStringArray,
 }
 
 /// <summary>
@@ -79,6 +83,38 @@ internal readonly struct TypeMarshal
         if (type.TypeKind == TypeKind.Enum)
         {
             return new TypeMarshal(MarshalKind.Enum, name, 2, 0);
+        }
+
+        if (type is IArrayTypeSymbol array && array.Rank == 1)
+        {
+            ITypeSymbol element = array.ElementType;
+            int packed = 0;
+            switch (element.SpecialType)
+            {
+                case SpecialType.System_Byte: packed = 29; break;
+                case SpecialType.System_Int32: packed = 30; break;
+                case SpecialType.System_Int64: packed = 31; break;
+                case SpecialType.System_Single: packed = 32; break;
+                case SpecialType.System_Double: packed = 33; break;
+                case SpecialType.System_String:
+                    return new TypeMarshal(MarshalKind.PackedStringArray, name, 34, 0);
+            }
+            if (packed == 0 && element is INamedTypeSymbol elementStruct && elementStruct.TypeKind == TypeKind.Struct && IsInBindings(elementStruct) && elementStruct.ContainingType == null)
+            {
+                switch (elementStruct.Name)
+                {
+                    case "Vector2": packed = 35; break;
+                    case "Vector3": packed = 36; break;
+                    case "Color": packed = 37; break;
+                    case "Vector4": packed = 38; break;
+                }
+            }
+            if (packed != 0)
+            {
+                // The type name is that of the element: the helpers are generic over it.
+                return new TypeMarshal(MarshalKind.PackedArray, element.ToDisplayString(SymbolDisplayFormat.FullyQualifiedFormat), packed, 0);
+            }
+            return new TypeMarshal(MarshalKind.Unsupported, name, 0, 0);
         }
 
         if (type is INamedTypeSymbol named && IsInBindings(named) && named.ContainingType == null)
@@ -179,6 +215,8 @@ internal readonly struct TypeMarshal
                 return IsGenericCollection ? "new " + TypeName + "(" + Helper + ".ReadArray(" + address + "))" : Helper + ".ReadArray(" + address + ")";
             case MarshalKind.Dictionary:
                 return IsGenericCollection ? "new " + TypeName + "(" + Helper + ".ReadDictionary(" + address + "))" : Helper + ".ReadDictionary(" + address + ")";
+            case MarshalKind.PackedArray: return Helper + ".ReadPackedArray<" + TypeName + ">(" + VariantType + ", " + address + ")";
+            case MarshalKind.PackedStringArray: return Helper + ".ReadPackedStringArray(" + address + ")";
             default: return "default";
         }
     }
@@ -202,6 +240,8 @@ internal readonly struct TypeMarshal
                 return Helper + ".WriteArray(" + address + ", " + (IsGenericCollection ? "(global::Godot.Collections.Array)(" + value + ")" : value) + ");";
             case MarshalKind.Dictionary:
                 return Helper + ".WriteDictionary(" + address + ", " + (IsGenericCollection ? "(global::Godot.Collections.Dictionary)(" + value + ")" : value) + ");";
+            case MarshalKind.PackedArray: return Helper + ".WritePackedArray<" + TypeName + ">(" + VariantType + ", " + address + ", " + value + ");";
+            case MarshalKind.PackedStringArray: return Helper + ".WritePackedStringArray(" + address + ", " + value + ");";
             default: return ";";
         }
     }

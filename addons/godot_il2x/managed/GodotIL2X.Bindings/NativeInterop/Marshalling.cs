@@ -121,6 +121,14 @@ internal static unsafe class Marshalling
     /// <summary>A new, empty value of a built-in type that is one pointer. The caller destroys it.</summary>
     public static nint NewBuiltin(int type)
     {
+        nint value = 0;
+        NewBuiltin(type, &value);
+        return value;
+    }
+
+    /// <summary>As <see cref="NewBuiltin(int)"/>, for a type of any size, into memory that holds no value yet.</summary>
+    public static void NewBuiltin(int type, void* destination)
+    {
         nint function = s_defaultConstructors[type];
         if (function == 0)
         {
@@ -128,9 +136,7 @@ internal static unsafe class Marshalling
             function = (nint)Native.VariantGetPtrConstructor(type, 0);
             s_defaultConstructors[type] = function;
         }
-        nint value = 0;
-        ((delegate* unmanaged[Cdecl]<void*, void**, void>)function)(&value, null);
-        return value;
+        ((delegate* unmanaged[Cdecl]<void*, void**, void>)function)(destination, null);
     }
 
     /// <summary>

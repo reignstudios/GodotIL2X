@@ -52,6 +52,7 @@ public static unsafe class ExtensionMain
             s_registerGameClasses = registerGameClasses;
             s_initialized = true;
             Marshalling.Init();
+            PackedArrays.Init();
 
             var init = (GDExtensionInitialization*)initialization;
             init->MinimumInitializationLevel = LevelScene;
