@@ -108,6 +108,7 @@ public static unsafe class ExtensionMain
             {
                 ReleaseQueue.Open();
                 ClassRegistrar.Init();
+                ValueTypes.Check();
                 EngineClasses.Register();
                 s_registerGameClasses!();
             }

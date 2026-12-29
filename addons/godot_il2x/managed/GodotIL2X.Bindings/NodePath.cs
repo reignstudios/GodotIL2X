@@ -9,6 +9,12 @@ public sealed class NodePath : IDisposable, IEquatable<NodePath>
     private nint _native;
     private readonly string _text;
 
+    /// <summary>The empty path.</summary>
+    public NodePath()
+        : this("")
+    {
+    }
+
     public NodePath(string path)
     {
         _text = path ?? "";

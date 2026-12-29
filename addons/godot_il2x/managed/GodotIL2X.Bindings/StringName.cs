@@ -12,6 +12,12 @@ public sealed class StringName : IDisposable, IEquatable<StringName>
     private nint _native;
     private readonly string _text;
 
+    /// <summary>The empty name.</summary>
+    public StringName()
+        : this("")
+    {
+    }
+
     public StringName(string name)
     {
         _text = name ?? "";
