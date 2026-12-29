@@ -1,23 +1,86 @@
 extends Node3D
-## Neutral observer for automated runs. It stays in GDScript on purpose, so
-## the same check works whichever C# runtime drives the box.
+## The test runner. It stays in GDScript on purpose: it is a neutral observer,
+## so the same run checks every C# runtime.
 ##
-## Does nothing unless the user argument --selftest is given:
+## It does nothing unless the user argument --selftest is given:
 ##   godot --headless --path . --fixed-fps 60 -- --selftest
-## It then prints one line on frame 60 and quits with exit code 0.
+## Then it removes the rest of the main scene and loads the test scenes one
+## after another. The root of a test scene has two properties: "finished"
+## (bool) and "results" (text: one line per check, "PASS area.name" or
+## "FAIL area.name: what"). The runner prints the lines, then a summary, and
+## quits with exit code 0 only when no check failed.
+##
+## tests/expected.txt holds the lines a correct run prints; tests/run.ps1
+## runs the game and compares.
 
-const TEST_FRAME := 60
+## The test scenes, in the order they run. A new test scene is added here.
+const TESTS: Array[String] = [
+	"res://tests/rotating_box/rotating_box_test.tscn",
+	"res://tests/objects/objects_test.tscn",
+	"res://tests/exports/exports_test.tscn",
+]
 
-var _frame := 0
+## A scene that has not finished after this many frames has failed.
+const MAX_FRAMES := 2000
+
+var _index := -1
+var _scene: Node
+var _frames := 0
+var _passed := 0
+var _failed := 0
 
 
 func _ready() -> void:
 	if not OS.get_cmdline_user_args().has("--selftest"):
 		set_process(false)
+		return
+	for child in get_children():
+		child.free()
 
 
 func _process(_delta: float) -> void:
-	_frame += 1
-	if _frame == TEST_FRAME:
-		print("SELFTEST frame=%d rotation_y=%.6f" % [_frame, $Box.rotation.y])
-		get_tree().quit(0)
+	if _scene == null:
+		_index += 1
+		if _index == TESTS.size():
+			print("SELFTEST passed=%d failed=%d" % [_passed, _failed])
+			get_tree().quit(0 if _failed == 0 and _passed > 0 else 1)
+			set_process(false)
+			return
+		_start(TESTS[_index])
+		return
+
+	_frames += 1
+	if _scene.get("finished") == true:
+		_report(str(_scene.get("results")))
+		_stop()
+	elif _frames > MAX_FRAMES:
+		_report("FAIL %s.finished: the scene did not finish in %d frames" % [_name_of(TESTS[_index]), MAX_FRAMES])
+		_stop()
+
+
+func _start(path: String) -> void:
+	var packed := load(path) as PackedScene
+	if packed == null:
+		_report("FAIL %s.load: the scene cannot be loaded" % _name_of(path))
+		return
+	_scene = packed.instantiate()
+	_frames = 0
+	add_child(_scene)
+
+
+func _stop() -> void:
+	_scene.free()
+	_scene = null
+
+
+func _report(lines: String) -> void:
+	for line in lines.split("\n", false):
+		print(line)
+		if line.begins_with("PASS "):
+			_passed += 1
+		elif line.begins_with("FAIL "):
+			_failed += 1
+
+
+func _name_of(path: String) -> String:
+	return path.get_file().get_basename()

@@ -51,21 +51,36 @@ IL2X has nothing to do with Godot. Nothing Godot-specific goes into it, and its 
 
 ## The self-test
 
-`self_test.gd` on the root of `main.tscn` stays in GDScript on purpose: it is a neutral observer, so the same check works for every C# runtime. Run:
+`self_test.gd` on the root of `main.tscn` is the test runner. It stays in GDScript on purpose: it is a neutral observer, so the same run checks every C# runtime. With the user argument `--selftest` it removes the rest of the main scene, loads the test scenes of `tests/` one after another, prints one line per check (`PASS <area>.<name>` or `FAIL <area>.<name>: <what>`) and a last line `SELFTEST passed=<n> failed=<n>`, and exits with code 0 only when nothing failed. Without the argument the main scene just runs.
 
 ```text
 <godot console executable> --headless --path <this folder> --fixed-fps 60 -- --selftest
 ```
 
-It must print exactly `SELFTEST frame=60 rotation_y=0.983334` and exit with code 0, on every runtime. (The value is 59/60 because `Main` is processed before its child `Box`.)
+`tests/expected.txt` holds the lines a correct run prints (those that start with `PASS`, `FAIL` or `SELFTEST`). They must be the same on every runtime. `tests/run.ps1` runs the game and compares:
 
-The runtime is the one of `addons/godot_il2x/godot_il2x.cfg` unless the environment variable `GODOT_IL2X_RUNTIME` (`dotnet` or `il2x`) names another; the first line Godot prints says which one runs (`GodotIL2X: ..., runtime: il2x`). An exported game runs the same test: `<exported executable> --headless --fixed-fps 60 -- --selftest`. The test has to pass in the project and in an export, on both runtimes, and with IL2X for each of `msvc`, `clang` and `llvm`.
+```text
+tests/run.ps1 -Godot <godot> [-Runtime dotnet|il2x]
+tests/run.ps1 -Exe export/il2x/GodotIL2X.exe
+```
+
+The environment variable `GODOT` works in place of `-Godot`. The first line of the run is `SELFTEST frame=60 rotation_y=0.983334`: the rotating box of step 1, now the first test scene. (The value is 59/60 because the scene's root is processed before its child `Box`.) One test throws an exception in C# on purpose, so one `ERROR: C# exception ... deliberate ...` in the error output belongs to a correct run.
+
+The runtime is the one of `addons/godot_il2x/godot_il2x.cfg` unless the environment variable `GODOT_IL2X_RUNTIME` (`dotnet` or `il2x`) names another; the first line Godot prints says which one runs (`GodotIL2X: ..., runtime: il2x`). The test has to pass in the project and in an export, on both runtimes, and with IL2X for each of `msvc`, `clang` and `llvm`.
+
+### Adding a test scene
+
+- A folder `tests/<area>/` with a scene `<area>_test.tscn` and the C# class of its root node, which derives from `TestCase` (`tests/TestCase.cs`): it names its area and makes its checks in `Run()` with `Check("name", condition)`. A test that needs several frames returns false from `FinishesInReady`, works in `_Process` and calls `Finish()`.
+- Add the scene to the list `TESTS` in `self_test.gd`.
+- Run `tests/run.ps1 -Godot <godot> -Update`, which rewrites `tests/expected.txt`, read the diff, and run the test on the other runtime without `-Update`.
+- A check must never depend on a window, on timing or on stack traces, and its name must not contain a value that could differ between runtimes. A check that waits for the collector must hold with a collector that reads the stack conservatively (IL2X's PortableGC on a desktop can keep the object that was used last alive).
 
 ## Layout
 
 - `project.godot`, `main.tscn`, `self_test.gd`, `export_presets.cfg`: the test project.
+- `tests/`: the test scenes, one folder per area of the bindings, with `TestCase.cs` (base class of their C# root nodes), `expected.txt` and `run.ps1`.
 - `export/`: exported games, one folder per runtime (ignored by git).
-- `GodotIL2X.csproj` and the game's `.cs` files in the root: the game assembly.
+- `GodotIL2X.csproj`: the game assembly. It compiles every `.cs` file of the project outside `addons/godot_il2x/`.
 - `addons/godot_il2x/`: the extension. `native/` (C source and its build script), `managed/` (bindings, source generators, loader), `tools/` (the bindings generator, which the build of the bindings runs, and `publish.ps1`), `bin/` (built files, ignored by git), and the `.gdextension` file.
 
 ## Building

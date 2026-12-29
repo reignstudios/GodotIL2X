@@ -1,0 +1,17 @@
+[gd_scene format=3]
+
+[node name="ExportsTest" type="ExportsTest"]
+
+[node name="Defaults" type="ExportSample" parent="."]
+
+[node name="FromScene" type="ExportSample" parent="."]
+max_turn_rate = 60.5
+count = 7
+label = "from the scene ünï"
+enabled = false
+tag = &"other"
+target = NodePath("A/B")
+http_port2_d = 9000000000
+offset = Vector3(1, 2, 3)
+mode = 2
+ratio = 0.25

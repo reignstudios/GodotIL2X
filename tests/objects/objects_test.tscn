@@ -1,0 +1,7 @@
+[gd_scene format=3]
+
+[node name="ObjectsTest" type="ObjectsTest"]
+
+[node name="Holder" type="Node3D" parent="."]
+
+[node name="Cam" type="Camera3D" parent="Holder"]

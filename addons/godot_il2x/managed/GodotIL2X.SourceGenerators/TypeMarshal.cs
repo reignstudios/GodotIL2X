@@ -150,8 +150,9 @@ internal readonly struct TypeMarshal
         switch (Kind)
         {
             case MarshalKind.Bool: return "*(byte*)" + address + " != 0";
-            case MarshalKind.Integer: return "(" + TypeName + ")*(long*)" + address;
-            case MarshalKind.Enum: return "(" + TypeName + ")*(long*)" + address;
+            // The parentheses matter: "(Type)*x" is a multiplication when Type is not a keyword.
+            case MarshalKind.Integer: return "(" + TypeName + ")(*(long*)" + address + ")";
+            case MarshalKind.Enum: return "(" + TypeName + ")(*(long*)" + address + ")";
             case MarshalKind.Single: return "(float)*(double*)" + address;
             case MarshalKind.Double: return "*(double*)" + address;
             case MarshalKind.String: return Helper + ".ReadString(" + address + ")";
