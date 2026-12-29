@@ -117,3 +117,17 @@ $env:GODOT_IL2X_RUNTIME = 'il2x'
 ```
 
 When the IL2X program ends, PortableGC writes one line of its own to the error output (`PortableGC: collections=... retain high-water=...`). That is IL2X, not an error.
+
+## An exported game
+
+Godot's own export (the preset `Windows Desktop` in `export_presets.cfg`, into the git-ignored `export/` folder) writes the executable and its `.pck`, and copies the native library `godot_il2x.dll` next to the executable, because the `.gdextension` file names it. The files of the C# runtime are added next to the executable afterwards. There is no project folder in an exported game, so everything is found next to the native library:
+
+- **IL2X:** the game library `godot_il2x_game.dll`. Its presence is what tells the native library to use IL2X: with no `runtime` setting, a game library of IL2X next to it means `il2x`. No settings file is shipped. The folder holds four files, nothing of .NET, and runs on a PC without .NET.
+
+```text
+<godot> --headless --path . --export-release "Windows Desktop" export/il2x/GodotIL2X.exe
+Copy-Item addons/godot_il2x/bin/godot_il2x_game.dll export/il2x/
+export/il2x/GodotIL2X.exe --headless --fixed-fps 60 -- --selftest
+```
+
+A settings file `godot_il2x.cfg` next to the executable is read when it is there (`runtime = ...`, and the settings of that runtime), and it wins over what the files say. The settings file of the project (`addons/godot_il2x/godot_il2x.cfg`) is not part of an export: the native library reads the file one folder up only when the `.gdextension` file is there too.
