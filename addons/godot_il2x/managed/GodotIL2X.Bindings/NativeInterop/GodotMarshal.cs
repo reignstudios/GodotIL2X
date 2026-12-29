@@ -38,7 +38,7 @@ public static unsafe class GodotMarshal
     }
 
     /// <summary>The C# object for the Godot object whose address is stored at <paramref name="source"/>, or null.</summary>
-    public static GodotObject? ReadObject(void* source) => GodotObject.FromNative(*(void**)source);
+    public static GodotObject? ReadObject(void* source) => GodotObject.FromNativePtr(*(void**)source);
 
     /// <summary>
     /// Stores the Godot object of <paramref name="value"/>, or null, at <paramref name="destination"/>,

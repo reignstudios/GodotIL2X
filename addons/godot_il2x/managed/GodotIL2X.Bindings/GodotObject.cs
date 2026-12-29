@@ -37,6 +37,7 @@ public unsafe partial class GodotObject : IDisposable
 
     internal static ClassInfo s_classInfo = null!;
     private static void* s_notificationBind;
+    private static void* s_toStringBind;
     private static void* s_referenceBind;
     private static void* s_unreferenceBind;
     private static void* s_referenceCountBind;
@@ -190,7 +191,7 @@ public unsafe partial class GodotObject : IDisposable
     public static bool IsInstanceIdValid(ulong id) => Native.ObjectGetInstanceFromId(id) != null;
 
     /// <summary>The object with this instance id, or null when it was freed.</summary>
-    public static GodotObject? InstanceFromId(ulong id) => FromNative(Native.ObjectGetInstanceFromId(id));
+    public static GodotObject? InstanceFromId(ulong id) => FromNativePtr(Native.ObjectGetInstanceFromId(id));
 
     /// <summary>
     /// Destroys the Godot object now. For a node, <c>QueueFree</c> is the safe
@@ -324,7 +325,7 @@ public unsafe partial class GodotObject : IDisposable
         nint nativeName = Marshalling.NewStringName(name);
         void* ptr = Native.GlobalGetSingleton(&nativeName);
         Marshalling.DestroyStringName(nativeName);
-        GodotObject? singleton = FromNative(ptr);
+        GodotObject? singleton = FromNativePtr(ptr);
         if (singleton == null)
         {
             throw new InvalidOperationException("Godot has no singleton named " + name + " now.");
@@ -337,14 +338,14 @@ public unsafe partial class GodotObject : IDisposable
     /// most specific class these bindings know. The address is borrowed: when the
     /// object is reference counted, a new wrapper takes a reference of its own.
     /// </summary>
-    internal static GodotObject? FromNative(void* nativePtr) => Wrap(nativePtr, false);
+    internal static GodotObject? FromNativePtr(void* nativePtr) => Wrap(nativePtr, false);
 
     /// <summary>
-    /// As <see cref="FromNative"/>, for an address that came with a reference the
+    /// As <see cref="FromNativePtr"/>, for an address that came with a reference the
     /// caller owns (what a method of Godot returns for a reference counted class):
     /// the wrapper takes that reference over, or gives it back when it has one already.
     /// </summary>
-    internal static GodotObject? FromNativeOwned(void* nativePtr) => Wrap(nativePtr, true);
+    internal static GodotObject? FromNativePtrOwned(void* nativePtr) => Wrap(nativePtr, true);
 
     private static GodotObject? Wrap(void* nativePtr, bool ownsReference)
     {
@@ -593,6 +594,26 @@ public unsafe partial class GodotObject : IDisposable
         long result = 0;
         Native.ObjectMethodBindPtrcall(s_referenceCountBind, nativePtr, null, &result);
         return result;
+    }
+
+    /// <summary>What Godot's <c>str()</c> gives for the object, such as "Box:&lt;MeshInstance3D#123&gt;".</summary>
+    public override string ToString()
+    {
+        void* ptr = _ptr;
+        if (ptr == null)
+        {
+            return "<" + GetType().Name + ", freed>";
+        }
+        if (s_toStringBind == null)
+        {
+            s_toStringBind = ClassRegistrar.GetMethodBind("Object", "to_string", EngineClasses.ObjectToStringHash);
+        }
+        nint result = 0;
+        Native.ObjectMethodBindPtrcall(s_toStringBind, ptr, null, &result);
+        string text = Marshalling.ToManagedString(&result);
+        Marshalling.DestroyString(result);
+        GC.KeepAlive(this);
+        return text;
     }
 
     private void SendNotification(int what)

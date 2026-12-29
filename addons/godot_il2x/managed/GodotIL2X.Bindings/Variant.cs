@@ -243,7 +243,7 @@ public readonly unsafe partial struct Variant : IEquatable<Variant>
             case Type.NodePath:
                 return new Variant(type, default, new NodePath(ReadNative<nint>(type, source)));
             case Type.Object:
-                return new Variant(type, default, GodotObject.FromNative((void*)ReadNative<nint>(type, source)));
+                return new Variant(type, default, GodotObject.FromNativePtr((void*)ReadNative<nint>(type, source)));
             case Type.Vector2: return FromStruct(type, ReadNative<Vector2>(type, source));
             case Type.Vector2I: return FromStruct(type, ReadNative<Vector2I>(type, source));
             case Type.Rect2: return FromStruct(type, ReadNative<Rect2>(type, source));

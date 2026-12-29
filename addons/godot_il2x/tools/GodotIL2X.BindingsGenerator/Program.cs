@@ -46,6 +46,15 @@ internal static class Program
             Dictionary<string, string> files = generator.Run();
 
             Directory.CreateDirectory(outputDir);
+            // Files of classes that are no longer written go first: on a file system that ignores case a
+            // file to write may differ from one of them only in the case of its name.
+            foreach (string existing in Directory.GetFiles(outputDir, "*.g.cs"))
+            {
+                if (!files.ContainsKey(Path.GetFileName(existing)))
+                {
+                    File.Delete(existing);
+                }
+            }
             int written = 0;
             foreach (KeyValuePair<string, string> file in files)
             {
@@ -55,13 +64,6 @@ internal static class Program
                 {
                     File.WriteAllText(path, file.Value, new UTF8Encoding(false));
                     written++;
-                }
-            }
-            foreach (string existing in Directory.GetFiles(outputDir, "*.g.cs"))
-            {
-                if (!files.ContainsKey(Path.GetFileName(existing)))
-                {
-                    File.Delete(existing);
                 }
             }
             Console.WriteLine($"GodotIL2X bindings: {generator.ClassCount} classes, {generator.MethodCount} methods, {generator.SkippedCount} members left out (see skipped.txt); {written} files changed.");
@@ -130,8 +132,9 @@ internal sealed class Generator
     // Members of GodotObject written by hand, and of System.Object.
     private static readonly HashSet<string> s_reservedNames = new HashSet<string>
     {
-        "Free", "Dispose", "NativePtr", "GetPtr", "FromNative", "IsInstanceValid", "GetGodotClassInfo", "GodotAdopt",
-        "GetPtrOrNull", "FromNativeOwned", "GodotSingleton", "Singleton", "ReleaseAllTies", "TieCount",
+        "Free", "Dispose", "NativePtr", "GetPtr", "FromNativePtr", "IsInstanceValid", "GetGodotClassInfo", "GodotAdopt",
+        "GetPtrOrNull", "FromNativePtrOwned", "GodotSingleton", "Singleton", "ReleaseAllTies", "TieCount",
+        "IsInstanceIdValid", "InstanceFromId",
         "Equals", "GetHashCode", "GetType", "ToString", "MemberwiseClone", "Finalize", "ReferenceEquals",
     };
 
@@ -141,7 +144,6 @@ internal sealed class Generator
     private readonly List<string> _order = new List<string>();
     private readonly Dictionary<string, JsonElement> _structs = new Dictionary<string, JsonElement>();
     private readonly Dictionary<string, int> _structSizes = new Dictionary<string, int>();
-    private readonly HashSet<string> _usedStructs = new HashSet<string>();
     private readonly HashSet<string> _globalEnums = new HashSet<string>();
     private readonly Dictionary<string, string> _classEnumNames = new Dictionary<string, string>();
     private readonly Dictionary<string, EmittedMethod> _methods = new Dictionary<string, EmittedMethod>();
@@ -162,7 +164,7 @@ internal sealed class Generator
     /// <summary>The C# name of a class. A singleton's class is "EngineInstance": "Engine" is the static class that stands for the one instance.</summary>
     private string Cs(string className)
     {
-        return _singletons.Contains(className) ? className + "Instance" : Naming.Class(className);
+        return _singletons.Contains(className) ? Naming.Class(className) + "Instance" : Naming.Class(className);
     }
 
     private long HashOf(string className, string methodName)
@@ -253,8 +255,13 @@ internal sealed class Generator
                 foreach (JsonElement e in enums.EnumerateArray())
                 {
                     string enumName = e.GetProperty("name").GetString()!;
-                    // Godot's C# API does the same when a property has the enum's name.
-                    string csharp = memberNames.Contains(enumName) || enumName == Naming.Class(className) ? enumName + "Enum" : enumName;
+                    string csharp = Naming.PascalToPascal(enumName);
+                    // Godot's C# API does the same when a property has the enum's name, and always for these three.
+                    if (memberNames.Contains(csharp) || csharp == Naming.Class(className)
+                        || (className == "LineBase3D" && (enumName == "MaterialMode" || enumName == "MeshAlignment" || enumName == "TilingMode")))
+                    {
+                        csharp += "Enum";
+                    }
                     _classEnumNames[className + "." + enumName] = csharp;
                 }
             }
@@ -274,7 +281,28 @@ internal sealed class Generator
         files["Structs.g.cs"] = WriteStructs();
 
         var report = new StringBuilder();
-        report.AppendLine("Members of the generated classes that were left out, and why.");
+        report.AppendLine("What the bindings generator left out of Godot's API, and why.");
+        report.AppendLine();
+        report.AppendLine(_order.Count.ToString(CultureInfo.InvariantCulture) + " classes and " + MethodCount.ToString(CultureInfo.InvariantCulture) + " methods and functions were written. "
+            + _skipped.Count.ToString(CultureInfo.InvariantCulture) + " members were left out.");
+        if (_editorClassesLeftOut > 0)
+        {
+            report.AppendLine(_editorClassesLeftOut.ToString(CultureInfo.InvariantCulture) + " classes of the editor were left out as a whole: they do not exist in an exported game. They are not counted below.");
+        }
+        report.AppendLine();
+        report.AppendLine("By reason:");
+        var reasons = new Dictionary<string, int>();
+        foreach (string line in _skipped)
+        {
+            string reason = ReasonGroup(line.Substring(line.IndexOf(": ", StringComparison.Ordinal) + 2));
+            reasons[reason] = reasons.TryGetValue(reason, out int count) ? count + 1 : 1;
+        }
+        foreach (KeyValuePair<string, int> reason in reasons.OrderByDescending(static r => r.Value).ThenBy(static r => r.Key, StringComparer.Ordinal))
+        {
+            report.AppendLine(reason.Value.ToString(CultureInfo.InvariantCulture).PadLeft(6) + "  " + reason.Key);
+        }
+        report.AppendLine();
+        report.AppendLine("Each one:");
         report.AppendLine();
         foreach (string line in _skipped)
         {
@@ -282,6 +310,46 @@ internal sealed class Generator
         }
         files["skipped.txt"] = report.ToString();
         return files;
+    }
+
+    /// <summary>The reason of one left-out member, without what is particular to that member.</summary>
+    private static string ReasonGroup(string reason)
+    {
+        const string typePrefix = "the type ";
+        if (reason.StartsWith(typePrefix, StringComparison.Ordinal))
+        {
+            string type = reason.Substring(typePrefix.Length, reason.IndexOf(" is not supported", StringComparison.Ordinal) - typePrefix.Length);
+            if (type.EndsWith("*", StringComparison.Ordinal))
+            {
+                return "a pointer to memory of the engine (" + "void*, const uint8_t*, ...): later";
+            }
+            if (type.StartsWith("typedarray::", StringComparison.Ordinal) || type == "Array")
+            {
+                return "needs Array (step 5)";
+            }
+            if (type.StartsWith("Packed", StringComparison.Ordinal))
+            {
+                return "needs the packed arrays (step 5)";
+            }
+            return "needs " + type + " (step 5)";
+        }
+        if (reason.StartsWith("signals are", StringComparison.Ordinal))
+        {
+            return "a signal (step 5)";
+        }
+        if (reason.StartsWith("its getter", StringComparison.Ordinal))
+        {
+            return "a property whose getter was left out for one of the other reasons";
+        }
+        if (reason.StartsWith("the C# name", StringComparison.Ordinal))
+        {
+            return "the C# name is taken by a member of every C# object";
+        }
+        if (reason.StartsWith("the class ", StringComparison.Ordinal) || reason.StartsWith("the enum ", StringComparison.Ordinal))
+        {
+            return "uses a class that is not written (a class of the editor, or not in the list of classes)";
+        }
+        return reason;
     }
 
     // ---- The class tree ----
@@ -353,7 +421,6 @@ internal sealed class Generator
 
         if (_structs.TryGetValue(type, out JsonElement layout))
         {
-            UseStruct(type);
             var info = new TypeInfo { Kind = Kind.Struct, CSharp = Naming.Struct(type), IsFlatStruct = true, StructOfFloats = true };
             foreach (JsonElement member in layout.GetProperty("members").EnumerateArray())
             {
@@ -383,6 +450,11 @@ internal sealed class Generator
             if (dot > 0)
             {
                 string owner = name.Substring(0, dot);
+                if (_structs.ContainsKey(owner))
+                {
+                    // An enum of a value type ("Vector3.Axis"): written by hand with the type.
+                    return new TypeInfo { Kind = Kind.Enum, CSharp = Naming.Struct(owner) + "." + name.Substring(dot + 1) };
+                }
                 if (_classEnumNames.TryGetValue(name, out string? enumName))
                 {
                     return new TypeInfo { Kind = Kind.Enum, CSharp = Naming.Class(owner) + "." + enumName };
@@ -420,21 +492,6 @@ internal sealed class Generator
             case "uint32": return "uint";
             case "uint64": return "ulong";
             default: return "long";
-        }
-    }
-
-    private void UseStruct(string name)
-    {
-        if (_usedStructs.Add(name))
-        {
-            foreach (JsonElement member in _structs[name].GetProperty("members").EnumerateArray())
-            {
-                string meta = member.GetProperty("meta").GetString()!;
-                if (_structs.ContainsKey(meta))
-                {
-                    UseStruct(meta);
-                }
-            }
         }
     }
 
@@ -553,6 +610,12 @@ internal sealed class Generator
             return true;
         }
         TypeInfo type = parameter.Type;
+        if (value == "Transform2D(1, 0, 0, 1, 0, 0)" || value == "Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0)" || value == "Basis(1, 0, 0, 0, 1, 0, 0, 0, 1)")
+        {
+            parameter.Default = "null";
+            parameter.NullableFallback = type.CSharp + ".Identity";
+            return true;
+        }
         if (!type.IsFlatStruct || numbers.Count != type.FlatMemberCount)
         {
             return false;
@@ -701,7 +764,7 @@ internal sealed class Generator
         {
             text.AppendLine();
             text.AppendLine("    /// <summary>The one " + className + " of the engine. Its members are those of <see cref=\"" + csharp + "\"/>.</summary>");
-            text.AppendLine("    public static unsafe partial class " + className);
+            text.AppendLine("    public static unsafe partial class " + Naming.Class(className));
             text.AppendLine("    {");
             text.AppendLine("        private static " + csharp + " s_singleton;");
             text.AppendLine();
@@ -751,7 +814,12 @@ internal sealed class Generator
             _skipped.Add(label + ": a virtual method with a variable number of arguments is not supported");
             return;
         }
-        if (s_reservedNames.Contains(csharpName) || csharpName == csharpClass || csharpName == className)
+        if (label == "Object.to_string")
+        {
+            // Written by hand in GodotObject.cs, as the ToString of every C# object.
+            return;
+        }
+        if (s_reservedNames.Contains(csharpName) || csharpName == csharpClass || csharpName == Naming.Class(className))
         {
             _skipped.Add(label + ": the C# name " + csharpName + " is taken");
             return;
@@ -1074,7 +1142,7 @@ internal sealed class Generator
                     break;
                 case Kind.Object:
                     // A reference counted object comes with a reference, which the C# object takes over.
-                    text.AppendLine("            return (" + returns.CSharp + ")" + (returns.IsRefCounted ? "FromNativeOwned" : "FromNative") + "(__result);");
+                    text.AppendLine("            return (" + returns.CSharp + ")" + (returns.IsRefCounted ? "FromNativePtrOwned" : "FromNativePtr") + "(__result);");
                     break;
                 case Kind.Variant:
                     text.AppendLine("            return Variant.TakeNative(&__result);");
@@ -1116,7 +1184,7 @@ internal sealed class Generator
             _skipped.Add(label + ": its getter is not generated");
             return;
         }
-        if (s_reservedNames.Contains(csharpName) || csharpName == csharpClass || csharpName == className || MethodNameTaken(className, csharpName))
+        if (s_reservedNames.Contains(csharpName) || csharpName == csharpClass || csharpName == Naming.Class(className) || MethodNameTaken(className, csharpName))
         {
             _skipped.Add(label + ": the C# name " + csharpName + " is taken; use the methods");
             return;
@@ -1128,6 +1196,15 @@ internal sealed class Generator
             setter = null;
         }
         string indexArgument = index == null ? "" : "(" + getter.Parameters[0].Type.CSharp + ")(" + index.Value.ToString(CultureInfo.InvariantCulture) + ")";
+        // Some setters are methods the engine keeps to itself ("Control._set_position"): they are not in
+        // the API, so there is nothing to bind. Such a property is set by its name, as a script does.
+        bool setByName = setter == null && !string.IsNullOrEmpty(setterName) && !MethodInApi(className, setterName!) && getter.Returns.Kind != Kind.Unsupported;
+        string nameField = "s_propertyName" + csharpName;
+        if (setByName)
+        {
+            text.AppendLine();
+            text.AppendLine("        private static StringName " + nameField + ";");
+        }
 
         text.AppendLine();
         // A base class may have an enum of this name ("Control.TextDirection"): the property hides it on purpose.
@@ -1138,6 +1215,10 @@ internal sealed class Generator
         {
             text.AppendLine("            set { " + setter.CSharpName + "(" + (index == null ? "" : indexArgument + ", ") + "value); }");
         }
+        else if (setByName)
+        {
+            text.AppendLine("            set { Set(" + nameField + " ??= new StringName(\"" + godotName + "\"), " + (getter.Returns.Kind == Kind.Enum ? "(long)value" : "value") + "); }");
+        }
         text.AppendLine("        }");
 
         if (_forward != null)
@@ -1146,12 +1227,30 @@ internal sealed class Generator
             _forward.AppendLine("        public static " + getter.Returns.CSharp + " " + csharpName);
             _forward.AppendLine("        {");
             _forward.AppendLine("            get { return Singleton." + csharpName + "; }");
-            if (setter != null)
+            if (setter != null || setByName)
             {
                 _forward.AppendLine("            set { Singleton." + csharpName + " = value; }");
             }
             _forward.AppendLine("        }");
         }
+    }
+
+    private bool MethodInApi(string className, string godotName)
+    {
+        for (string? name = className; name != null; name = BaseOf(name))
+        {
+            if (_classes[name].TryGetProperty("methods", out JsonElement methods))
+            {
+                foreach (JsonElement method in methods.EnumerateArray())
+                {
+                    if (method.GetProperty("name").GetString() == godotName)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     private bool BaseHasEnum(string className, string csharpName)
@@ -1246,7 +1345,7 @@ internal sealed class Generator
             }
             else
             {
-                WriteEnum(text, "    ", name, e);
+                WriteEnum(text, "    ", Naming.GlobalEnum(name), e);
             }
         }
         text.AppendLine("}");
@@ -1489,7 +1588,7 @@ internal sealed class Generator
                         text.AppendLine("            return __result;");
                         break;
                     case Kind.Object:
-                        text.AppendLine("            return (" + returns.CSharp + ")GodotObject.FromNative(__result);");
+                        text.AppendLine("            return (" + returns.CSharp + ")GodotObject.FromNativePtr(__result);");
                         break;
                     case Kind.Variant:
                         text.AppendLine("            return Variant.TakeNative(&__result);");
@@ -1571,6 +1670,7 @@ internal sealed class Generator
         text.AppendLine("        }");
         text.AppendLine();
         text.AppendLine("        // Methods the hand-written part of the bindings calls: their hashes in this API.");
+        text.AppendLine("        public const long ObjectToStringHash = " + HashOf("Object", "to_string").ToString(CultureInfo.InvariantCulture) + ";");
         text.AppendLine("        public const long ObjectNotificationHash = " + HashOf("Object", "notification").ToString(CultureInfo.InvariantCulture) + ";");
         text.AppendLine("        public const long RefCountedReferenceHash = " + HashOf("RefCounted", "reference").ToString(CultureInfo.InvariantCulture) + ";");
         text.AppendLine("        public const long RefCountedUnreferenceHash = " + HashOf("RefCounted", "unreference").ToString(CultureInfo.InvariantCulture) + ";");

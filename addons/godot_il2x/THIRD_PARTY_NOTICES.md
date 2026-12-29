@@ -4,7 +4,7 @@ GodotIL2X contains code that was ported from other projects. Their license notic
 
 ## Godot Engine
 
-The value types and math helpers of the C# bindings (`managed/GodotIL2X.Bindings/Math/`: `Mathf`, `Vector2`, `Vector2I`, `Vector3`, `Vector3I`, `Vector4`, `Vector4I`, `Rect2`, `Rect2I`, `Aabb`, `Plane`, `Quaternion`, `Basis`, `Transform2D`, `Transform3D`, `Projection`, `Color`, `Colors`) were ported from Godot Engine: from its C# API (`modules/mono/glue/GodotSharp/GodotSharp/Core/`) and, where the engine computes differently, from its C++ sources (`core/math/`). The public names of the generated classes follow Godot's API.
+The value types and math helpers of the C# bindings (`managed/GodotIL2X.Bindings/Math/`: `Mathf`, `Vector2`, `Vector2I`, `Vector3`, `Vector3I`, `Vector4`, `Vector4I`, `Rect2`, `Rect2I`, `Aabb`, `Plane`, `Quaternion`, `Basis`, `Transform2D`, `Transform3D`, `Projection`, `Color`, `Colors`) were ported from Godot Engine: from its C# API (`modules/mono/glue/GodotSharp/GodotSharp/Core/`) and, where the engine computes differently, from its C++ sources (`core/math/`). The bindings generator (`tools/GodotIL2X.BindingsGenerator/Naming.cs`) spells the C# names by the rules and the word lists of Godot's own generator (`modules/mono/utils/naming_utils.cpp`), so that the names are the same as in Godot's C# API.
 
 https://godotengine.org
 

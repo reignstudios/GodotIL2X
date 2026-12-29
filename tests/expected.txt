@@ -2391,6 +2391,27 @@ PASS math.Projection.op_Equality_False
 PASS math.Projection.op_Inequality_True
 PASS math.Projection.op_Inequality_False
 PASS math.Projection.Equals
+PASS api.node2d.transform
+PASS api.node2d.to_local
+PASS api.object.to_string
+PASS api.node3d.transform
+PASS api.node3d.look_at_with_default_up
+PASS api.node3d.translate_local
+PASS api.node.enum_property
+PASS api.label
+PASS api.control.anchors
+PASS api.image.static_create
+PASS api.texture.from_image
+PASS api.mesh.aabb
+PASS api.gradient.sample
+PASS api.curve3d
+PASS api.random_number_generator
+PASS api.json.static
+PASS api.scene_tree
+PASS api.timer_node
+PASS api.optional_transform_argument
+PASS api.transform_through_a_server
+PASS api.enum_of_a_value_type
 PASS car.actions_exist
 PASS car.physics_rate
 PASS car.rests_on_the_ground
@@ -2401,4 +2422,4 @@ PASS car.brakes_to_a_stop
 PASS car.stays_where_it_stopped
 PASS car.reverses
 PASS car.rolls_out
-SELFTEST passed=2402 failed=0
+SELFTEST passed=2423 failed=0

@@ -15,7 +15,7 @@ Which runtime a game uses is a choice of the project. Another runtime, such as t
 
 - **Node types only.** A C# class that derives from a Godot class is registered as a node type (an extension class). There is no script layer: a `.cs` file is ordinary code and is never attached to a node.
 - **Our own bindings**, written by our own generator from Godot's `extension_api.json`. Public names follow Godot's built-in C# (`Node3D`, `_Process`, `RotateY`, `[Export]`). godot-dotnet is a reference to read, not a dependency.
-- **The generator starts small.** It writes only the classes the test scene needs and their base classes until both runtimes work, then the whole API.
+- **The generator writes the whole API** (it started with the few classes of the first test scene). What it cannot write yet is listed with the reason in `skipped.txt`, and "The order of the work" says in which step each kind comes.
 - **The native library is plain C**: no C++, no godot-cpp, only Godot's `gdextension_interface.h`. It is the bootloader, the same file for every game. Each runtime sits behind one small interface in it (start, get the entry method, stop).
 - **Two native files in an export**: the bootloader and the game library.
 - **One entry method for every runtime**: `godot_il2x_init`, with the signature of a GDExtension initialization function. It is generated into the game assembly together with `Main`, because IL2X exports only methods of the assembly that has `Main`. After that call Godot and C# call each other directly through function pointers.
@@ -35,6 +35,29 @@ One set of bindings serves every runtime, so the bindings and all generated code
 - Godot's main thread is not the runtime's main thread under IL2X. Record Godot's main thread at init and never ask the runtime.
 - Keep to a small set of base class library types. IL2X has its own core library, which is not complete, and it has no stack traces.
 - Every IL2X build of the bindings and the test game uses `--strict`, so a place IL2X cannot compile is a build error and not a `NotSupportedException` at run time.
+
+## The order of the work
+
+Steps 1 to 3 gave a rotating box on both runtimes, in the project and exported. The bindings grow in this order:
+
+- **Step 4 (done): the foundation.** `Variant`, reference counted objects and resources, singletons, Godot's global functions, the value types with their math, the whole API switched on, the test runner with its test scenes, and the box car as the main scene.
+- **Step 5:** `Array`, `Dictionary`, the packed arrays, `Callable`, signals (connect, declare in C#, emit, await), and a menu in the main scene that opens the test scenes.
+- **Step 6: full class registration.** Exporting objects, resources, enums and arrays with hints and groups, C# methods and signals that GDScript can call, every virtual method, `[Tool]`, static methods and constants, `_Notification`, `_Get`/`_Set`/`_GetPropertyList`.
+- **Step 7: completion.** Whatever the generator still leaves out, down to nothing or a short list with reasons; the classes of the editor; `async`/`await` on Godot's main thread; the slow path of properties measured in step 3.
+
+Not in these steps: reload in the editor without a restart, a hook in Godot's export dialog, macOS, Linux, WASM.
+
+## What the bindings cover
+
+- **Classes.** Every class of the API except those of the editor (985 classes and about 15,000 methods in Godot 4.8): methods, static methods, properties, enums, constants, optional arguments, methods with any number of arguments (`params Variant[]`), and the virtual methods a C# class overrides. The names are those of Godot's own C#, by the rules of Godot's own generator (`Naming.cs`): `Json`, `HttpRequest`, `CpuParticles3D`, `Node.ProcessModeEnum`.
+- **Singletons** as in Godot's C#: `Input.IsActionPressed(...)` is a static class, and `Input.Singleton` gives the object, of the class `InputInstance`.
+- **Global functions** in `GD` (`GD.Print`, `GD.Load<T>`, `GD.Randf`, ...); the math functions are in `Mathf`.
+- **`Variant`** keeps its value on the C# side and becomes Godot's variant only during a call. With it `Call`, `Get`, `Set`, `SetMeta` and the like work for every type the bindings know. A value of a type they do not know yet (an array, a dictionary, a callable) passes through unchanged.
+- **Reference counted objects.** Every C# object of a reference counted class holds one reference and gives it back in `Dispose`, or through the release queue when the collector finds it. Since Godot 4.7 an object comes out of `classdb_construct_object3` with its one reference already taken for the caller, and Godot takes over the one reference of an instance it asked a C# class to create; `GodotObject.cs` follows that, and the test area `resources` counts references to keep it so.
+- **Value types** (`Math/`): `Vector2/3/4` and their `I` forms, `Rect2(I)`, `Aabb`, `Plane`, `Quaternion`, `Basis`, `Transform2D`, `Transform3D`, `Projection`, `Color`, `Colors`, and `Mathf`. They are written in C#, ported from Godot (see `addons/godot_il2x/THIRD_PARTY_NOTICES.md`), and never call into the engine for arithmetic. Where Godot's C# and the engine compute differently they follow the engine. Numbers are `float`, as in a standard build of Godot; the generator writes the alias `real_t` and a check at init that the sizes are Godot's. Left out: the OK HSL members of `Color` and `Mathf.DecimalCount(decimal)`. Converting a float that is outside the range of the integer type is not defined the same on every runtime (IL2X's C target differs from .NET), so neither the bindings nor a test may rely on it.
+- **`GodotObject.ToString()`** gives what Godot's `str()` gives. A property whose setter the engine keeps to itself (`Control.Position`, `Control.Size`, the anchors) is set by its name.
+- **`CSharpRuntime.Name`** is `dotnet` or `il2x`. The native library answers the name `godot_il2x_runtime_name` in front of Godot's `get_proc_address`, so the entry method keeps its signature.
+- **Not yet:** `Array`, `Dictionary`, packed arrays, `Callable` and signals (step 5); of a C# class only its virtual methods and its exported properties of simple types reach Godot (step 6); the classes of the editor and methods that take a pointer to memory of the engine (step 7).
 
 ## IL2X stays general
 
@@ -66,6 +89,11 @@ tests/run.ps1 -Exe export/il2x/GodotIL2X.exe
 
 The environment variable `GODOT` works in place of `-Godot`. The first line of the run is `SELFTEST frame=60 rotation_y=0.983334`: the rotating box of step 1, now the first test scene. (The value is 59/60 because the scene's root is processed before its child `Box`.) One test throws an exception in C# on purpose, so one `ERROR: C# exception ... deliberate ...` in the error output belongs to a correct run.
 
+The test areas: `rotating_box`, `objects`, `exports`, `variant`, `resources`, `singletons`, `math`, `api` (a walk through classes of different corners of the API) and `car`.
+
+- **`math`** has C# compute a value and GDScript compute the same from the same inputs in the same run: `T("name", "<GDScript expression of a, b, c, d>", <C# value>, a, b, c, d)`. Numbers may differ by 0.0001 of the value (by 0.0001 below one); everything else has to be equal. So a new method of a value type gets its checks without a number written down.
+- **`car`** holds the keys through `Input` for fixed numbers of physics frames and compares where the car is with the place it had on .NET when the test was written, within one centimeter (the car's own arithmetic is C#, whose last digits may differ between runtimes). After a change to `car/Car.cs` or to the test, the lines `CarTest: ...` of a run give the new numbers for the constants in `tests/car/CarTest.cs`.
+
 The runtime is the one of `addons/godot_il2x/godot_il2x.cfg` unless the environment variable `GODOT_IL2X_RUNTIME` (`dotnet` or `il2x`) names another; the first line Godot prints says which one runs (`GodotIL2X: ..., runtime: il2x`). The test has to pass in the project and in an export, on both runtimes, and with IL2X for each of `msvc`, `clang` and `llvm`.
 
 ### Adding a test scene
@@ -77,11 +105,13 @@ The runtime is the one of `addons/godot_il2x/godot_il2x.cfg` unless the environm
 
 ## Layout
 
-- `project.godot`, `main.tscn`, `self_test.gd`, `export_presets.cfg`: the test project.
+- `project.godot`, `main.tscn`, `self_test.gd`, `export_presets.cfg`: the test project. The main scene is a box car to drive (W/A/S/D or the arrow keys, Space brakes, Escape quits), with the C# runtime and the frames per second on screen.
+- `car/`: the car, its camera and the text on screen, all C#.
 - `tests/`: the test scenes, one folder per area of the bindings, with `TestCase.cs` (base class of their C# root nodes), `expected.txt` and `run.ps1`.
 - `export/`: exported games, one folder per runtime (ignored by git).
 - `GodotIL2X.csproj`: the game assembly. It compiles every `.cs` file of the project outside `addons/godot_il2x/`.
-- `addons/godot_il2x/`: the extension. `native/` (C source and its build script), `managed/` (bindings, source generators, loader), `tools/` (the bindings generator, which the build of the bindings runs, and `publish.ps1`), `bin/` (built files, ignored by git), and the `.gdextension` file.
+- `addons/godot_il2x/`: the extension. `native/` (C source and its build script), `managed/` (bindings, source generators, loader), `tools/` (the bindings generator, which the build of the bindings runs, and `publish.ps1`), `bin/` (built files, ignored by git), the `.gdextension` file, and `THIRD_PARTY_NOTICES.md` (the license notices of code that was ported; add to it when porting more).
+- `addons/godot_il2x/managed/GodotIL2X.Bindings/`: the hand-written part of the bindings. `Math/` (the value types), `Extensions/` (the generic helpers such as `GetNode<T>`), `NativeInterop/` (everything that talks to Godot). The classes of the engine are generated next to it at build time.
 
 ## Building
 
@@ -103,7 +133,7 @@ All commands run from the root of this repository, in PowerShell. `<godot>` is t
 
    The game's assembly goes to `.godot/godot_il2x/bin/<configuration>/`. The build also writes `addons/godot_il2x/bin/godot_il2x_game.cfg`, which tells the native library where the assembly of the last build is.
 
-   The same build writes the engine classes of the bindings. It builds the bindings generator (`addons/godot_il2x/tools/GodotIL2X.BindingsGenerator`) and runs it on the `extension_api.json` that step 1 dumped, so step 1 comes first. The generated C# goes to `addons/godot_il2x/managed/GodotIL2X.Bindings/obj/Generated/`; it is never checked in, and it is written again only when the API file, the generator or the class list changes. `skipped.txt` in that folder lists every member that was left out and why.
+   The same build writes the engine classes of the bindings. It builds the bindings generator (`addons/godot_il2x/tools/GodotIL2X.BindingsGenerator`) and runs it on the `extension_api.json` that step 1 dumped, so step 1 comes first. The generated C# goes to `addons/godot_il2x/managed/GodotIL2X.Bindings/obj/Generated/`; it is never checked in, and it is written again only when the API file, the generator or the class list changes. `skipped.txt` in that folder says what was left out: the counts by reason first, then every member with its reason.
 
    Which classes are written is the property `GodotBindingClasses` of the bindings project: `all` (the default: every class of the API except those of the editor), or names separated by `;` (base classes come with them, and a few classes the hand-written part needs). A short list builds faster while working on the generator: `dotnet build -p:GodotBindingClasses=MeshInstance3D`; a plain `dotnet build` afterwards goes back to the default.
 
