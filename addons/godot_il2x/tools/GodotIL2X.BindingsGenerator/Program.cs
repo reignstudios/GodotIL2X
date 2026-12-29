@@ -94,6 +94,8 @@ internal enum Kind
     Collection,
     /// <summary>A packed array: a C# array as a result, a span as an argument, copied on the way.</summary>
     Packed,
+    /// <summary>A Callable: a struct written by hand, which makes Godot's value for the time of a call.</summary>
+    Callable,
 }
 
 /// <summary>A type of the API as the bindings pass it.</summary>
@@ -425,6 +427,8 @@ internal sealed class Generator
             case "RID":
                 // Written by hand in the bindings: one 64 bit number.
                 return new TypeInfo { Kind = Kind.Struct, CSharp = "Rid" };
+            case "Callable":
+                return new TypeInfo { Kind = Kind.Callable, CSharp = "Callable", VariantType = 25 };
             case "Array":
                 return new TypeInfo { Kind = Kind.Collection, CSharp = ArrayClass, Handle = ArrayClass, VariantType = 28 };
             case "Dictionary":
@@ -623,6 +627,13 @@ internal sealed class Generator
                 if (value == "[]" || value == "{}" || (value.StartsWith("Array[", StringComparison.Ordinal) && value.EndsWith("]([])", StringComparison.Ordinal)))
                 {
                     parameter.Default = "null";
+                    return true;
+                }
+                return false;
+            case Kind.Callable:
+                if (value == "Callable()")
+                {
+                    parameter.Default = "default";
                     return true;
                 }
                 return false;
@@ -1208,6 +1219,14 @@ internal sealed class Generator
                         }
                         break;
                     }
+                    case Kind.Callable:
+                        if (!first)
+                        {
+                            text.AppendLine("            NativeCallable " + local + ";");
+                            text.AppendLine("            " + parameter.Name + ".ToNative(&" + local + ");");
+                            after.Add("Marshalling.Destroy(" + parameter.Type.VariantType.ToString(CultureInfo.InvariantCulture) + ", &" + local + ");");
+                        }
+                        break;
                     case Kind.Packed:
                         // Godot gets a packed array of its own with a copy of the elements.
                         if (!first)
@@ -1271,6 +1290,9 @@ internal sealed class Generator
             case Kind.Packed:
                 text.AppendLine("            NativePacked __result = default;");
                 break;
+            case Kind.Callable:
+                text.AppendLine("            NativeCallable __result = default;");
+                break;
             default:
                 throw new InvalidOperationException("The generator does not write a result of the kind " + returns.Kind + ".");
         }
@@ -1316,6 +1338,9 @@ internal sealed class Generator
             case Kind.Collection:
                 // The C# object takes over the reference Godot returned: the same array or dictionary, not a copy.
                 text.AppendLine("            return " + (returns.IsGeneric ? "new " + returns.CSharp + "(new " + returns.Handle + "(__result))" : "new " + returns.Handle + "(__result)") + ";");
+                break;
+            case Kind.Callable:
+                text.AppendLine("            return " + returns.CSharp + ".TakeNative(&__result);");
                 break;
             case Kind.Packed:
                 // A new C# array with a copy of the elements; Godot's packed array is given back.
@@ -1708,6 +1733,8 @@ internal sealed class Generator
             text.AppendLine("            Check(\"" + csharp + "\", sizeof(global::Godot." + csharp + "), " + _structSizes[entry.Key].ToString(CultureInfo.InvariantCulture) + ");");
         }
         text.AppendLine("            Check(\"NativePacked\", sizeof(NativePacked), " + _structSizes["PackedByteArray"].ToString(CultureInfo.InvariantCulture) + ");");
+        text.AppendLine("            Check(\"NativeCallable\", sizeof(NativeCallable), " + _structSizes["Callable"].ToString(CultureInfo.InvariantCulture) + ");");
+        text.AppendLine("            Check(\"NativeCallable\", sizeof(NativeCallable), " + _structSizes["Signal"].ToString(CultureInfo.InvariantCulture) + ");");
         text.AppendLine("        }");
         text.AppendLine();
         text.AppendLine("        private static void Check(string name, int size, int godotSize)");

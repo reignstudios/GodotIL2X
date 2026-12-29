@@ -29,6 +29,8 @@ internal enum MarshalKind
     PackedArray,
     /// <summary>string[], which stands for a PackedStringArray. It is copied.</summary>
     PackedStringArray,
+    /// <summary>Godot.Callable.</summary>
+    Callable,
 }
 
 /// <summary>
@@ -135,6 +137,10 @@ internal readonly struct TypeMarshal
                     case "NodePath": return new TypeMarshal(MarshalKind.NodePath, name, 22, 0);
                 }
             }
+            else if (named.TypeKind == TypeKind.Struct && named.Name == "Callable")
+            {
+                return new TypeMarshal(MarshalKind.Callable, name, 25, 0);
+            }
             else if (named.TypeKind == TypeKind.Struct)
             {
                 int variantType = StructVariantType(named.Name);
@@ -217,6 +223,7 @@ internal readonly struct TypeMarshal
                 return IsGenericCollection ? "new " + TypeName + "(" + Helper + ".ReadDictionary(" + address + "))" : Helper + ".ReadDictionary(" + address + ")";
             case MarshalKind.PackedArray: return Helper + ".ReadPackedArray<" + TypeName + ">(" + VariantType + ", " + address + ")";
             case MarshalKind.PackedStringArray: return Helper + ".ReadPackedStringArray(" + address + ")";
+            case MarshalKind.Callable: return Helper + ".ReadCallable(" + address + ")";
             default: return "default";
         }
     }
@@ -242,6 +249,7 @@ internal readonly struct TypeMarshal
                 return Helper + ".WriteDictionary(" + address + ", " + (IsGenericCollection ? "(global::Godot.Collections.Dictionary)(" + value + ")" : value) + ");";
             case MarshalKind.PackedArray: return Helper + ".WritePackedArray<" + TypeName + ">(" + VariantType + ", " + address + ", " + value + ");";
             case MarshalKind.PackedStringArray: return Helper + ".WritePackedStringArray(" + address + ", " + value + ");";
+            case MarshalKind.Callable: return Helper + ".WriteCallable(" + address + ", " + value + ");";
             default: return ";";
         }
     }

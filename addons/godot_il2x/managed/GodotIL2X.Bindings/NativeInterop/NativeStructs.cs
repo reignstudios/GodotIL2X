@@ -63,6 +63,23 @@ internal struct GDExtensionCallError
     public int Expected;
 }
 
+/// <summary>What Godot needs to know of a callable that C# provides.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct GDExtensionCallableCustomInfo2
+{
+    public void* CallableUserdata;
+    public void* Token;
+    public ulong ObjectId;
+    public delegate* unmanaged[Cdecl]<void*, void**, long, void*, GDExtensionCallError*, void> CallFunc;
+    public delegate* unmanaged[Cdecl]<void*, byte> IsValidFunc;
+    public delegate* unmanaged[Cdecl]<void*, void> FreeFunc;
+    public delegate* unmanaged[Cdecl]<void*, uint> HashFunc;
+    public delegate* unmanaged[Cdecl]<void*, void*, byte> EqualFunc;
+    public delegate* unmanaged[Cdecl]<void*, void*, byte> LessThanFunc;
+    public delegate* unmanaged[Cdecl]<void*, byte*, void*, void> ToStringFunc;
+    public delegate* unmanaged[Cdecl]<void*, byte*, long> GetArgumentCountFunc;
+}
+
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct GDExtensionClassMethodInfo
 {

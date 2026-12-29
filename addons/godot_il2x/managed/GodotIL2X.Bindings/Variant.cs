@@ -13,7 +13,8 @@ namespace Godot;
 /// Variant of Godot only for the time of a call, so a C# <c>Variant</c> owns
 /// nothing inside Godot and needs no <c>Dispose</c>. An array or a dictionary is
 /// held as its C# object, which is a reference to Godot's: nothing is copied.
-/// (A packed array is held as a value of Godot, which is released with the C# object.)
+/// (A packed array is held as a value of Godot, which is released with the C# object.
+/// A callable is held as the C# <see cref="Callable"/>.)
 ///
 /// Conversions to a Variant are implicit, conversions from it explicit:
 /// <c>Variant v = 5; int i = (int)v;</c> or <c>v.AsInt32()</c>. A conversion to
@@ -143,7 +144,9 @@ public readonly unsafe partial struct Variant : IEquatable<Variant>
         switch (_type)
         {
             case Type.Nil:
-                *(NativeVariant*)destination = default;
+                // Godot writes it: the place may be memory of the engine, where a Variant
+                // is smaller than NativeVariant, which has room for a double precision one.
+                Native.VariantNewNil(destination);
                 break;
             case Type.Bool:
             {
@@ -219,6 +222,7 @@ public readonly unsafe partial struct Variant : IEquatable<Variant>
                 GC.KeepAlive(_object);
                 break;
             }
+            case Type.Callable: CallableToNative(destination); break;
             default:
                 ((NativeVariantOwner)_object!).CopyTo(destination);
                 break;
@@ -281,6 +285,7 @@ public readonly unsafe partial struct Variant : IEquatable<Variant>
                 return new Variant(type, default, new Godot.Collections.Array(ReadNative<nint>(type, source)));
             case Type.Dictionary:
                 return new Variant(type, default, new Godot.Collections.Dictionary(ReadNative<nint>(type, source)));
+            case Type.Callable: return CallableFromNative(source);
             default:
                 // A type that is kept as Godot's value.
                 return new Variant(type, default, new NativeVariantOwner(source));

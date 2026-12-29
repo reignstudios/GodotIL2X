@@ -20,6 +20,7 @@ internal static unsafe class Native
     public static delegate* unmanaged[Cdecl]<void*, void> VariantDestroy;
     /// <summary>void (Variant *r_dest, const Variant *p_src): r_dest is not yet a Variant.</summary>
     public static delegate* unmanaged[Cdecl]<void*, void*, void> VariantNewCopy;
+    public static delegate* unmanaged[Cdecl]<void*, void> VariantNewNil;
     /// <summary>void (const Variant *p_self, String *r_ret): r_ret is not yet a String.</summary>
     public static delegate* unmanaged[Cdecl]<void*, void*, void> VariantStringify;
     public static delegate* unmanaged[Cdecl]<void*, void*, byte> VariantHashCompare;
@@ -41,6 +42,8 @@ internal static unsafe class Native
     public static delegate* unmanaged[Cdecl]<int, void*, long, void*> VariantGetPtrBuiltinMethod;
     /// <summary>void (Variant *p_self, const StringName *p_method, const Variant **p_args, count, Variant *r_ret, GDExtensionCallError *r_error): r_ret is not yet a Variant.</summary>
     public static delegate* unmanaged[Cdecl]<void*, void*, void**, long, void*, GDExtensionCallError*, void> VariantCall;
+    public static delegate* unmanaged[Cdecl]<void*, GDExtensionCallableCustomInfo2*, void> CallableCustomCreate2;
+    public static delegate* unmanaged[Cdecl]<void*, void*, void*> CallableCustomGetUserdata;
 
     /// <summary>The address of the Variant at an index of an Array. The index must be valid.</summary>
     public static delegate* unmanaged[Cdecl]<void*, long, void*> ArrayOperatorIndexConst;
@@ -92,6 +95,7 @@ internal static unsafe class Native
 
         VariantDestroy = (delegate* unmanaged[Cdecl]<void*, void>)Proc("variant_destroy");
         VariantNewCopy = (delegate* unmanaged[Cdecl]<void*, void*, void>)Proc("variant_new_copy");
+        VariantNewNil = (delegate* unmanaged[Cdecl]<void*, void>)Proc("variant_new_nil");
         VariantStringify = (delegate* unmanaged[Cdecl]<void*, void*, void>)Proc("variant_stringify");
         VariantHashCompare = (delegate* unmanaged[Cdecl]<void*, void*, byte>)Proc("variant_hash_compare");
         VariantHash = (delegate* unmanaged[Cdecl]<void*, long>)Proc("variant_hash");
@@ -105,6 +109,8 @@ internal static unsafe class Native
 
         VariantGetPtrBuiltinMethod = (delegate* unmanaged[Cdecl]<int, void*, long, void*>)Proc("variant_get_ptr_builtin_method");
         VariantCall = (delegate* unmanaged[Cdecl]<void*, void*, void**, long, void*, GDExtensionCallError*, void>)Proc("variant_call");
+        CallableCustomCreate2 = (delegate* unmanaged[Cdecl]<void*, GDExtensionCallableCustomInfo2*, void>)Proc("callable_custom_create2");
+        CallableCustomGetUserdata = (delegate* unmanaged[Cdecl]<void*, void*, void*>)Proc("callable_custom_get_userdata");
         ArrayOperatorIndexConst = (delegate* unmanaged[Cdecl]<void*, long, void*>)Proc("array_operator_index_const");
         ArraySetTyped = (delegate* unmanaged[Cdecl]<void*, int, void*, void*, void>)Proc("array_set_typed");
         DictionarySetTyped = (delegate* unmanaged[Cdecl]<void*, int, void*, void*, int, void*, void*, void>)Proc("dictionary_set_typed");

@@ -128,6 +128,7 @@ public static unsafe class ExtensionMain
             if (level == LevelScene)
             {
                 ReleaseQueue.Close();
+                NativeVariantOwner.ReleaseAll();
                 GodotObject.ReleaseAllTies();
                 ClassRegistrar.Shutdown();
             }

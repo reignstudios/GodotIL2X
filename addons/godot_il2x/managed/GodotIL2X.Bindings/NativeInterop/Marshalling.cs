@@ -173,6 +173,38 @@ internal static unsafe class Marshalling
     /// first the fixed ones (up to three), then <paramref name="arguments"/>.
     /// A call Godot refuses is reported as an error and gives no value.
     /// </summary>
+    /// <summary>
+    /// Calls a method of a value of Godot by its name, as a script does: <c>call</c> or
+    /// <c>emit</c> and the like, which take any number of arguments.
+    /// </summary>
+    public static Variant CallVariant(NativeVariant* self, StringName method, Variant[]? arguments, string what)
+    {
+        int count = arguments == null ? 0 : arguments.Length;
+        NativeVariant* variants = (NativeVariant*)System.Runtime.InteropServices.NativeMemory.Alloc((nuint)(count + 1), (nuint)(sizeof(NativeVariant) + sizeof(void*)));
+        void** pointers = (void**)(variants + count + 1);
+        for (int i = 0; i < count; i++)
+        {
+            arguments![i].ToNative(&variants[i]);
+            pointers[i] = &variants[i];
+        }
+        nint name = method.NativeValue;
+        NativeVariant result = default;
+        GDExtensionCallError error = default;
+        Native.VariantCall(self, &name, pointers, count, &result, &error);
+        GC.KeepAlive(method);
+        for (int i = 0; i < count; i++)
+        {
+            Native.VariantDestroy(&variants[i]);
+        }
+        System.Runtime.InteropServices.NativeMemory.Free(variants);
+        if (error.Error != 0)
+        {
+            ErrorReporting.PrintError("The call of " + (string)method + " of " + what + " failed: " + DescribeCallError(error));
+            return default;
+        }
+        return Variant.TakeNative(&result);
+    }
+
     public static Variant CallVararg(void* bind, void* instance, string method, Variant[]? arguments, int fixedCount, Variant fixed0 = default, Variant fixed1 = default, Variant fixed2 = default)
     {
         const int OnStack = 16;
