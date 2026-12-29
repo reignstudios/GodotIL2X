@@ -63,7 +63,7 @@ It must print exactly `SELFTEST frame=60 rotation_y=0.983334` and exit with code
 
 - `project.godot`, `main.tscn`, `self_test.gd`: the test project.
 - `GodotIL2X.csproj` and the game's `.cs` files in the root: the game assembly.
-- `addons/godot_il2x/`: the extension. `native/` (C source and its build script), `managed/` (bindings, source generators, loader), `tools/` (the bindings generator, which the build of the bindings runs), `bin/` (built files, ignored by git), and the `.gdextension` file.
+- `addons/godot_il2x/`: the extension. `native/` (C source and its build script), `managed/` (bindings, source generators, loader), `tools/` (the bindings generator, which the build of the bindings runs, and `publish.ps1`), `bin/` (built files, ignored by git), and the `.gdextension` file.
 
 ## Building
 
@@ -99,15 +99,24 @@ The native library reads `addons/godot_il2x/godot_il2x.cfg` (`runtime = dotnet` 
 
 ## Building for IL2X
 
-`<il2x>` is the IL2X compiler (`il2x.exe`). The game is a program built as a library: IL2X keeps `Main`, and the native library runs it on a thread of its own (see `ExtensionMain.ProgramMain`).
+The game is published for IL2X with one command. `<il2x>` is the IL2X compiler (`il2x.exe`); the environment variable `IL2X` works in place of `-IL2X`.
+
+```text
+addons/godot_il2x/tools/publish.ps1 -IL2X <il2x> [-Compiler msvc|clang|llvm]
+```
+
+It runs this, with `msvc` unless `-Compiler` names another compiler:
 
 ```text
 <il2x> publish GodotIL2X.csproj --output-type library --compiler msvc --strict -o .godot/godot_il2x/il2x/msvc
 ```
 
-The collector is PortableGC, IL2X's default. The game library is `.godot/godot_il2x/il2x/msvc/c/bin/msvc/GodotIL2X.dll`; it exports `IL2X_Main`, `IL2X_Shutdown` and `godot_il2x_init`. The command builds the C# project in `Release` first, so `godot_il2x_game.cfg` then names the `Release` assembly for the .NET runtime.
+and copies the game library that IL2X wrote (`.godot/godot_il2x/il2x/<compiler>/c/bin/<compiler>/GodotIL2X.dll`, or `.../llvm/bin/GodotIL2X.dll` for `llvm`) to `addons/godot_il2x/bin/godot_il2x_game.dll`. That fixed name next to the native library is where the runtime `il2x` loads it from. (The setting `il2x_library`, a path relative to the native library, names another place.) `-IL2XOptions` passes more options on to `il2x publish`.
 
-The runtime `il2x` of the native library loads the game library from `addons/godot_il2x/bin/godot_il2x_game.dll`, a fixed name next to the native library, so copy the published library there under that name. (The setting `il2x_library`, a path relative to the native library, names another place.) It starts one thread that stays inside `IL2X_Main`, waits until `Main` reports that it runs, and calls `IL2X_Shutdown` after Godot's last deinitialize call. Nothing of .NET is loaded on this path.
+- To IL2X the game is a program built as a library: IL2X keeps `Main`, and Godot may call the game's methods only while `Main` runs. The native library starts one thread that stays inside `IL2X_Main`, waits until `Main` reports that it runs (see `ExtensionMain.ProgramMain`), and calls `IL2X_Shutdown` after Godot's last deinitialize call. Nothing of .NET is loaded on this path.
+- The collector is PortableGC, IL2X's default. The game library exports `IL2X_Main`, `IL2X_Shutdown` and `godot_il2x_init`.
+- `il2x publish` builds the C# project in `Release` first, so `godot_il2x_game.cfg` then names the `Release` assembly for the .NET runtime. A plain `dotnet build` goes back to `Debug`.
+- When the IL2X program ends, PortableGC writes one line of its own to the error output (`PortableGC: collections=... retain high-water=...`). That is IL2X, not an error.
 
 Run the game on IL2X without changing the settings file:
 
@@ -116,18 +125,28 @@ $env:GODOT_IL2X_RUNTIME = 'il2x'
 <godot> --headless --path . --fixed-fps 60 -- --selftest
 ```
 
-When the IL2X program ends, PortableGC writes one line of its own to the error output (`PortableGC: collections=... retain high-water=...`). That is IL2X, not an error.
+## Exporting a game
 
-## An exported game
-
-Godot's own export (the preset `Windows Desktop` in `export_presets.cfg`, into the git-ignored `export/` folder) writes the executable and its `.pck`, and copies the native library `godot_il2x.dll` next to the executable, because the `.gdextension` file names it. The files of the C# runtime are added next to the executable afterwards. There is no project folder in an exported game, so everything is found next to the native library:
-
-- **IL2X:** the game library `godot_il2x_game.dll`. Its presence is what tells the native library to use IL2X: with no `runtime` setting, a game library of IL2X next to it means `il2x`. No settings file is shipped. The folder holds four files, nothing of .NET, and runs on a PC without .NET.
+The same command exports, with `-Export <name of an export preset>`. `<godot>` is the Godot console executable; the environment variable `GODOT` works in place of `-Godot`.
 
 ```text
-<godot> --headless --path . --export-release "Windows Desktop" export/il2x/GodotIL2X.exe
-Copy-Item addons/godot_il2x/bin/godot_il2x_game.dll export/il2x/
+addons/godot_il2x/tools/publish.ps1 -IL2X <il2x> -Export "Windows Desktop" -Godot <godot>
+addons/godot_il2x/tools/publish.ps1 -Runtime dotnet -Export "Windows Desktop" -Godot <godot>
+```
+
+The first line publishes with IL2X and exports into `export/il2x/`; the second builds the C# projects in `Release` and exports into `export/dotnet/`. `-ExportDir`, `-ExportName` and `-ExportDebug` change the folder, the name of the executable and the template. `export/` is ignored by git.
+
+What happens: Godot's own export (`<godot> --headless --path . --export-release <preset> <folder>/<name>.exe`) writes the executable and its `.pck`, and copies the native library `godot_il2x.dll` next to the executable, because the `.gdextension` file names it. The script then puts the files of the C# runtime next to the executable. There is no project folder in an exported game, so the native library finds everything next to itself:
+
+- **IL2X:** the game library `godot_il2x_game.dll`. Its presence is what tells the native library to use IL2X: with no `runtime` setting, a game library of IL2X next to it means `il2x`. No settings file is shipped. The folder holds four files, nothing of .NET, and runs on a PC without .NET.
+- **.NET:** the loader (`GodotIL2X.Loader.dll` and its `.runtimeconfig.json`), the game's assembly with what it references (the bindings) and its `.deps.json`, and a settings file `godot_il2x.cfg` with `runtime = dotnet` and `dotnet_assembly = <name>.dll`. The .NET 10 runtime must be installed on the PC that runs the game.
+
+A settings file `godot_il2x.cfg` next to the executable wins over what the files say. The settings file of the project (`addons/godot_il2x/godot_il2x.cfg`) is not part of an export: the native library reads the file one folder up only when the `.gdextension` file is there too.
+
+An exported game runs the self-test like the project does:
+
+```text
 export/il2x/GodotIL2X.exe --headless --fixed-fps 60 -- --selftest
 ```
 
-A settings file `godot_il2x.cfg` next to the executable is read when it is there (`runtime = ...`, and the settings of that runtime), and it wins over what the files say. The settings file of the project (`addons/godot_il2x/godot_il2x.cfg`) is not part of an export: the native library reads the file one folder up only when the `.gdextension` file is there too.
+Exporting from Godot's export dialog gives the executable, the `.pck` and the native library only; the files of the runtime are added by the command above. A hook in the dialog comes later.
