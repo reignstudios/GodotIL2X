@@ -23,7 +23,7 @@ public partial class CSharpExportPlugin : EditorExportPlugin
     /// The option of an export preset: what the C# of the game is built for. Its values are the
     /// names of the editor's menu (".NET", ".NET AOT", "IL2X (Clang)", ...) or <see cref="ProjectDefault"/>.
     /// </summary>
-    public const string RuntimeOption = "godot_il2x/csharp_runtime";
+    public const string RuntimeOption = "c#/runtime";
 
     /// <summary>The value that leaves the choice to the settings of the project (godot_il2x.cfg).</summary>
     public const string ProjectDefault = "Project Default";

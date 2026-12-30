@@ -133,9 +133,7 @@ public partial class AsyncTest : TestCase
 
         Task<int> a = Square(3);
         Task<int> b = Square(4);
-        // The tasks are given as an array: "Task.WhenAll(a, b)" is, to the compiler of C# 13, the overload
-        // that takes a ReadOnlySpan, which the core library of IL2X does not have (see AGENTS.md).
-        int[] both = await Task.WhenAll(new Task<int>[] { a, b });
+        int[] both = await Task.WhenAll(a, b);
         Check("when_all", both.Length == 2 && both[0] == 9 && both[1] == 16 && OnMain);
 
         int continuedOn = await WithoutContext();

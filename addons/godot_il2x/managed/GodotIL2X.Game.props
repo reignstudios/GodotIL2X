@@ -53,7 +53,7 @@
     <GodotIL2XGameIsLibrary>true</GodotIL2XGameIsLibrary>
     <SelfContained>true</SelfContained>
     <!-- For the system and processor the build runs on, unless -r names another. -->
-    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(NETCoreSdkPortableRuntimeIdentifier)</RuntimeIdentifier>
     <PublishDir>$(GodotIL2XWorkDir)nativeaot\publish\</PublishDir>
   </PropertyGroup>
 
