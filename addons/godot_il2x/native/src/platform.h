@@ -78,11 +78,14 @@ void *gdil2x_platform_get_symbol(void *p_library, const char *p_name);
 #define GDIL2X_LIBRARY_NAME(name) "lib" name ".so"
 #endif
 
-/* The C compiler IL2X uses on this system when none is named. */
+/* The compiler IL2X uses on this system when none is named. The editor and the commands for
+ * a terminal have the same choice (CSharpTargets.DefaultIl2xCompiler, godot_il2x.cs). On
+ * macOS it is LLVM: what IL2X writes as C calls setjmp for every call from Godot, which is
+ * slow there. */
 #ifdef _WIN32
 #define GDIL2X_DEFAULT_IL2X_COMPILER "msvc"
 #elif defined(__APPLE__)
-#define GDIL2X_DEFAULT_IL2X_COMPILER "clang"
+#define GDIL2X_DEFAULT_IL2X_COMPILER "llvm"
 #else
 #define GDIL2X_DEFAULT_IL2X_COMPILER "gcc"
 #endif

@@ -7,6 +7,8 @@ reloadable = true
 [libraries]
 
 windows.x86_64 = "res://addons/godot_il2x/bin/godot_il2x.dll"
+windows.arm64 = "res://addons/godot_il2x/bin/godot_il2x.dll"
 linux.x86_64 = "res://addons/godot_il2x/bin/libgodot_il2x.so"
+linux.arm64 = "res://addons/godot_il2x/bin/libgodot_il2x.so"
 macos.arm64 = "res://addons/godot_il2x/bin/libgodot_il2x.dylib"
 macos.x86_64 = "res://addons/godot_il2x/bin/libgodot_il2x.dylib"

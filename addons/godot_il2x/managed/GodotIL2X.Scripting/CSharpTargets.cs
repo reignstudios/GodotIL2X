@@ -17,11 +17,16 @@ public static class CSharpTargets
     public const string NativeAot = "nativeaot";
     public const string Il2x = "il2x";
 
-    /// <summary>The compiler IL2X takes first on this system, which is the one a project gets that names none.</summary>
+    /// <summary>
+    /// The compiler IL2X gets on this system in a project that names none. The native library
+    /// (platform.h) and the commands for a terminal (godot_il2x.cs) have the same choice. On
+    /// macOS it is LLVM: a call from Godot into C# that was compiled as C takes many times as
+    /// long there (setjmp, which IL2X uses in C, makes system calls on macOS).
+    /// </summary>
     public static string DefaultIl2xCompiler()
     {
         string system = OS.GetName();
-        return system == "Windows" ? "msvc" : system == "macOS" ? "clang" : "gcc";
+        return system == "Windows" ? "msvc" : system == "macOS" ? "llvm" : "gcc";
     }
 
     /// <summary>The targets this system can build, in the order of the menu.</summary>
@@ -168,7 +173,7 @@ public static class CSharpTargets
             for (int i = 0; i < installations.Length; i++)
             {
                 string tools = installations[i] + "/VC/Tools/";
-                msvc |= DirAccess.DirExistsAbsolute(tools + "MSVC") && DirAccess.GetDirectoriesAt(tools + "MSVC").Length > 0;
+                msvc |= HasMsvc(tools + "MSVC");
                 visualStudioClang |= FileAccess.FileExists(tools + "Llvm/x64/bin/clang.exe") || FileAccess.FileExists(tools + "Llvm/bin/clang.exe") ||
                     FileAccess.FileExists(tools + "Llvm/ARM64/bin/clang.exe");
             }
@@ -279,6 +284,26 @@ public static class CSharpTargets
                 return;
             }
         }
+    }
+
+    /// <summary>Whether one of the versions in a folder of Visual C++ compiles for the processor of this editor.</summary>
+    private static bool HasMsvc(string folder)
+    {
+        if (!DirAccess.DirExistsAbsolute(folder))
+        {
+            return false;
+        }
+        string architecture = OS.HasFeature("arm64") ? "arm64" : "x64";
+        string[] versions = DirAccess.GetDirectoriesAt(folder);
+        for (int i = 0; i < versions.Length; i++)
+        {
+            string tools = folder + "/" + versions[i] + "/bin/Host";
+            if (FileAccess.FileExists(tools + "x64/" + architecture + "/cl.exe") || FileAccess.FileExists(tools + "Arm64/" + architecture + "/cl.exe"))
+            {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// <summary>The folder of the tool that lists the installations of Visual Studio, or empty.</summary>

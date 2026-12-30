@@ -141,7 +141,9 @@ public static class CSharpBuild
 
     /// <summary>
     /// The assembly the .NET runtime loads, as the last build wrote it down, with the time it
-    /// was written: two builds give two different texts. Empty when nothing was built.
+    /// was written and a checksum: two builds give two different texts. (The time alone does
+    /// not do it: Godot gives it in whole seconds, and a fast computer builds twice in one.)
+    /// Empty when nothing was built.
     /// </summary>
     public static string BuiltAssemblyStamp()
     {
@@ -151,7 +153,7 @@ public static class CSharpBuild
             return "";
         }
         string path = Resolve(ProjectSettings.GlobalizePath(AddonFolder + "bin"), relative);
-        return FileAccess.FileExists(path) ? path + "|" + FileAccess.GetModifiedTime(path) : "";
+        return FileAccess.FileExists(path) ? path + "|" + FileAccess.GetModifiedTime(path) + "|" + FileAccess.GetMd5(path) : "";
     }
 
     /// <summary>
@@ -349,6 +351,15 @@ public static class CSharpBuild
             if (!Execute(il2xPath, new[] { "publish", project, "--output-type", "library", "--compiler", compiler, "--strict", "-o", output }, "the publish with IL2X"))
             {
                 return false;
+            }
+            // IL2X warns of a compiler with a known bug that its code can meet, and goes on.
+            string[] lines = s_output.Replace("\r", "").Split('\n');
+            for (int i = 0; i < lines.Length; i++)
+            {
+                if (lines[i].StartsWith("warning: ", StringComparison.Ordinal))
+                {
+                    GD.Print("C#: IL2X says: ", lines[i]);
+                }
             }
             string binaries = compiler == "llvm" ? output + "/llvm/bin/" : output + "/c/bin/" + compiler + "/";
             built = new[] { binaries + name + ".dll", binaries + "lib" + name + ".so", binaries + name + ".so", binaries + "lib" + name + ".dylib", binaries + name + ".dylib" };

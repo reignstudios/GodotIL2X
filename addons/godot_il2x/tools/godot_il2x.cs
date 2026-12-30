@@ -123,7 +123,10 @@ static class Shared
     public static readonly bool Mac = OperatingSystem.IsMacOS();
 
     /// <summary>The compilers IL2X has on this system; the first is the one it gets when none is named.</summary>
-    public static readonly string[] Compilers = Windows ? ["msvc", "clang", "llvm"] : Mac ? ["clang", "llvm"] : ["gcc", "clang", "llvm"];
+    public static readonly string[] Compilers = Windows ? ["msvc", "clang", "llvm"] : Mac ? ["llvm", "clang"] : ["gcc", "clang", "llvm"];
+
+    /// <summary>Whether this computer has an ARM64 processor. Everything is built for the processor of the computer.</summary>
+    public static readonly bool Arm64 = RuntimeInformation.OSArchitecture == Architecture.Arm64;
 
     /// <summary>The file name of a shared library on this system.</summary>
     public static string Library(string name) => Windows ? name + ".dll" : Mac ? "lib" + name + ".dylib" : "lib" + name + ".so";
@@ -217,8 +220,8 @@ static class Native
     private const string Help = """
         Builds the native library of GodotIL2X into addons/godot_il2x/bin, for this system.
 
-        It needs a C compiler: Visual Studio with the C++ x64 tools on Windows, cc (GCC or
-        Clang) elsewhere, or the one the environment variable CC names. The static nethost
+        It needs a C compiler: Visual Studio with the C++ tools for this processor on
+        Windows, cc (GCC or Clang) elsewhere, or the one the environment variable CC names. The static nethost
         library of the .NET 10 SDK is linked in (it finds .NET when a game starts).
 
           -Godot <path>        The Godot 4.8 editor. Only needed the first time, or with
@@ -321,15 +324,16 @@ static class Native
 
     private static void BuildWithVisualStudio(string[] sources, string apiDir, string nethost, string objDir, string library, bool debug)
     {
+        string architecture = Shared.Arm64 ? "arm64" : "x64";
         string installer = Shared.VisualStudioInstaller() ?? throw new Problem("vswhere.exe was not found. Install Visual Studio with the C++ desktop workload.");
         using Process ask = Shared.Start(Path.Combine(installer, "vswhere.exe"),
-            ["-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property", "installationPath"], null, null, true, false);
+            ["-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools." + (Shared.Arm64 ? "ARM64" : "x86.x64"), "-property", "installationPath"], null, null, true, false);
         string visualStudio = ask.StandardOutput.ReadToEnd().Split('\n')[0].Trim();
         ask.WaitForExit();
-        string vcvars = Path.Combine(visualStudio, "VC", "Auxiliary", "Build", "vcvars64.bat");
+        string vcvars = Path.Combine(visualStudio, "VC", "Auxiliary", "Build", "vcvarsall.bat");
         if (visualStudio.Length == 0 || !File.Exists(vcvars))
         {
-            throw new Problem("No Visual Studio with the C++ x64 tools was found.");
+            throw new Problem($"No Visual Studio with the C++ {architecture} tools was found.");
         }
         var command = new List<string> { "cl", "/nologo", "/TC", "/std:c11", "/utf-8", "/W4", "/MT", "/LD", "/DUNICODE", "/D_UNICODE" };
         command.AddRange(debug ? ["/Od", "/Zi", $"/Fd\"{objDir}\\godot_il2x_compile.pdb\""] : ["/O2", "/DNDEBUG"]);
@@ -340,10 +344,10 @@ static class Native
         {
             command.AddRange(["/DEBUG", $"/PDB:\"{Shared.BinDir}\\godot_il2x.pdb\""]);
         }
-        // cl runs inside the environment of vcvars64.bat, so both go into one batch file.
-        // vcvars64.bat looks for vswhere.exe on the PATH.
+        // cl runs inside the environment of vcvarsall.bat, so both go into one batch file.
+        // vcvarsall.bat looks for vswhere.exe on the PATH.
         string batch = Path.Combine(objDir, "build.cmd");
-        File.WriteAllLines(batch, ["@echo off", "chcp 65001 >nul", $"set \"PATH=%PATH%;{installer}\"", $"call \"{vcvars}\" >nul", "if errorlevel 1 exit /b 1", string.Join(' ', command)], new UTF8Encoding(false));
+        File.WriteAllLines(batch, ["@echo off", "chcp 65001 >nul", $"set \"PATH=%PATH%;{installer}\"", $"call \"{vcvars}\" {architecture} >nul", "if errorlevel 1 exit /b 1", string.Join(' ', command)], new UTF8Encoding(false));
         Console.WriteLine($"Compiling with {visualStudio}");
         Shared.Must("The build of godot_il2x.dll", Shared.Run(batch, []));
     }
@@ -465,7 +469,7 @@ static class Publish
         string editor = Shared.Program(godot, "the Godot editor", "Godot");
         exportDir = Path.GetFullPath(exportDir ?? Path.Combine(projectDir, "export", runtime));
         Directory.CreateDirectory(exportDir);
-        string game = Path.Combine(exportDir, (exportName ?? name) + (Shared.Windows ? ".exe" : Shared.Mac ? ".app" : ".x86_64"));
+        string game = Path.Combine(exportDir, (exportName ?? name) + (Shared.Windows ? ".exe" : Shared.Mac ? ".app" : Shared.Arm64 ? ".arm64" : ".x86_64"));
         // What this command was asked for wins over the options of the preset.
         var wanted = new Dictionary<string, string?> { ["GODOT_IL2X_RUNTIME"] = runtime };
         if (runtime == "il2x")

@@ -10,7 +10,7 @@ The same C# runs on three runtimes, and you choose one in a menu of the editor:
 - **.NET AOT**, .NET's own ahead-of-time compiler (Native AOT). It turns the C# into a native library that brings its small runtime with it. No .NET has to be installed on the PC that runs the game, and an exported game is four files.
 - **IL2X**, a compiler that turns the C# into C or LLVM IR and that into a native library. Nothing of .NET is loaded, and an exported game is four files.
 
-This repository is the extension (`addons/godot_il2x/`) and a test project around it: a box car to drive and the test scenes. It runs on **Windows x64, Linux x64, and macOS** on Apple silicon and on Intel.
+This repository is the extension (`addons/godot_il2x/`) and a test project around it: a box car to drive and the test scenes. It runs on **Windows x64, Linux x64, and macOS** on Apple silicon and on Intel. Windows and Linux on ARM64 are prepared and not tested yet.
 
 ## What you need
 
@@ -27,7 +27,7 @@ And a C compiler. It builds the small native library once, .NET AOT links with i
 | --- | --- | --- |
 | Windows x64 | Visual Studio with the workload "Desktop development with C++"; for `clang` and `llvm` also its component "C++ Clang tools for Windows" | `msvc` (the default), `clang`, `llvm` |
 | Linux x64 | GCC with its C++ library, or Clang (both for all entries of the menu) | `gcc` (the default), `clang`, `llvm` |
-| macOS | Apple's command line tools (`xcode-select --install`) or Xcode | `clang` (the default), `llvm` |
+| macOS | Apple's command line tools (`xcode-select --install`) or Xcode | `llvm` (the default), `clang` |
 
 **The commands below are written for Windows** and run in PowerShell, from the folder of your project. On Linux and macOS each script has the same name with `.sh` and takes the same options: `addons/godot_il2x/native/build.sh -Godot <godot>`. If Windows does not let a script run, start it as `powershell -ExecutionPolicy Bypass -File <script> <arguments>`. (The scripts only start `addons/godot_il2x/tools/godot_il2x.cs`, a C# file that the .NET SDK runs; `-Help` lists the options.)
 
@@ -272,6 +272,7 @@ On Linux and macOS the two libraries are named `libgodot_il2x.so` and `libgodot_
 
 - Set **Binary Format > Architecture** to the processor of your Mac, `arm64` or `x86_64`. A game with C# cannot be `universal` (which is Godot's default for a new preset), and the export says so.
 - For `arm64` Godot asks for the project setting Rendering > Textures > VRAM Compression > **Import ETC2 ASTC**.
+- Switch on **Codesign > Entitlements > Disable Library Validation** when you sign without a certificate. Godot does it for the export anyway, and otherwise shows a window that says so after each one.
 - The signature Godot makes without an Apple certificate is enough for your own Mac. For other people's Macs an app needs a certificate and Apple's notarization, as any Godot game.
 
 **When the C# does not build, the export fails**, and the errors are in the export's messages and in the Output panel. A preset for another system than the one you are on fails with a message that says so.
@@ -397,9 +398,9 @@ Code written for Godot's C# mostly reads the same here: the classes, methods, pr
 
 ## Known limits
 
-- **Windows x64, Linux x64, macOS (Apple silicon and Intel).** The web is planned.
+- **Windows x64, Linux x64, macOS (Apple silicon and Intel).** Windows and Linux on ARM64 are prepared and not tested yet: Godot, the .NET SDK and (on Windows) the C++ tools of Visual Studio all have to be the ones for ARM64. The web is planned.
 - **An exported game for macOS is for one processor**: a game for both kinds of Mac is two exports, each made on such a Mac.
-- **On macOS a call from GDScript to C# costs far more with IL2X (Clang)** than with the other entries: about 0.45 microseconds on Apple silicon and 1.75 on an Intel Mac, where IL2X (LLVM) takes 0.02 and 0.08. Take IL2X (LLVM) there. The cause is known and is to be solved in IL2X.
+- **On macOS a call from GDScript to C# costs far more with IL2X (Clang)** than with the other entries: about 0.45 microseconds on Apple silicon and 1.75 on an Intel Mac, where IL2X (LLVM) takes 0.02 and 0.08. So IL2X (LLVM) is the default there. The cause is known and is to be solved in IL2X.
 - **Two changes need a restart of the editor**: another base class for a class that exists, and `[Tool]` added or removed. Everything else is loaded after a build.
 - **Each build the editor loads leaves memory behind until the editor is closed**: 13 KB for a C# class on average (Godot keeps the old table of a class that is registered again), 2.3 MB a build for the 180 classes of the test project. An editor that is closed in the same moment it loads a build can crash while closing (Godot is still making its help pages); nothing is lost by it.
 - **After an update of the addon, restart the editor once.** The build and the game work at once; the editor itself goes on with the part of the addon it started with (the loader), and says so in the Output panel after a build.
