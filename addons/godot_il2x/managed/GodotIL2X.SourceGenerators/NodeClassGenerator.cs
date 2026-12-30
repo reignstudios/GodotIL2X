@@ -106,8 +106,12 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
                 compilation.GetTypeByMetadataName(ScriptingType) != null));
 
         // The folder of the project, which is "res://": a file there named after a class is that class as a script.
+        // "library" for a game that is built as a library and still is the game (.NET AOT): it has
+        // the entry method and no Main. The folder and this word travel as one text.
         IncrementalValueProvider<string> projectFolder = context.AnalyzerConfigOptionsProvider.Select(
-            static (options, _) => options.GlobalOptions.TryGetValue("build_property.GodotIL2XProjectDir", out string? folder) ? folder : "");
+            static (options, _) =>
+                (options.GlobalOptions.TryGetValue("build_property.GodotIL2XGameIsLibrary", out string? library) && library == "true" ? "library|" : "|") +
+                (options.GlobalOptions.TryGetValue("build_property.GodotIL2XProjectDir", out string? folder) ? folder : ""));
 
         context.RegisterSourceOutput(classes.Collect().Combine(compilation).Combine(projectFolder),
             static (output, input) => Emit(output, input.Left.Left, (input.Left.Right.IsProgram, input.Left.Right.HasMain, input.Left.Right.HasBindings, input.Left.Right.HasScripting, input.Right)));
@@ -202,7 +206,9 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
             }
         }
 
-        if (!project.IsProgram || !project.HasBindings)
+        bool gameIsLibrary = project.Folder.StartsWith("library|", System.StringComparison.Ordinal);
+        project.Folder = project.Folder.Substring(project.Folder.IndexOf('|') + 1);
+        if ((!project.IsProgram && !gameIsLibrary) || !project.HasBindings)
         {
             return;
         }
@@ -222,7 +228,7 @@ public sealed class NodeClassGenerator : IIncrementalGenerator
         text.AppendLine("    /// </summary>");
         text.AppendLine("    internal static unsafe class GameEntry");
         text.AppendLine("    {");
-        if (!project.HasMain)
+        if (!project.HasMain && !gameIsLibrary)
         {
             text.AppendLine("        // The game is built as a program only because the entry method below has to be in");
             text.AppendLine("        // the assembly that has Main. Under .NET nothing calls Main.");

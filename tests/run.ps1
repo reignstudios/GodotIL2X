@@ -60,8 +60,11 @@ param(
     [string]$Godot = $env:GODOT,
     # An exported game to run instead of the project.
     [string]$Exe,
-    # The C# runtime: dotnet or il2x. Default: what the project's settings say.
+    # The C# runtime: dotnet, nativeaot or il2x. Default: what the project's settings say.
     [string]$Runtime,
+    # With the runtime il2x in the project: which game library runs, by the compiler that built it
+    # (msvc, clang, llvm). Default: what the project's settings say, msvc without them.
+    [string]$Compiler,
     # Runs the editor test (tests/editor/editor_test.gd in Godot's editor) instead of the self-test. Not with -Exe.
     [switch]$Editor,
     # Runs the reload test (tests/editor/reload_test.gd in Godot's editor) instead of the self-test. Not with -Exe.
@@ -120,6 +123,10 @@ if ($Editor -or $Reload -or $Play) {
 
 $previousRuntime = $env:GODOT_IL2X_RUNTIME
 $previousEditorRuntime = $env:GODOT_IL2X_EDITOR_RUNTIME
+$previousCompiler = $env:GODOT_IL2X_COMPILER
+if ($Compiler) {
+    $env:GODOT_IL2X_COMPILER = $Compiler
+}
 if ($Runtime) {
     $env:GODOT_IL2X_RUNTIME = $Runtime
     if ($Editor) {
@@ -148,6 +155,7 @@ if ($Stress) {
     } finally {
         $ErrorActionPreference = 'Stop'
         $env:GODOT_IL2X_RUNTIME = $previousRuntime
+        $env:GODOT_IL2X_COMPILER = $previousCompiler
     }
     $output | Where-Object { $_ -like 'GodotIL2X:*' } | Select-Object -First 1 | Write-Host
     $output | Where-Object { $_ -match '^(STRESS |PASS |FAIL )' } | Write-Host
@@ -176,6 +184,7 @@ try {
 } finally {
     $env:GODOT_IL2X_RUNTIME = $previousRuntime
     $env:GODOT_IL2X_EDITOR_RUNTIME = $previousEditorRuntime
+    $env:GODOT_IL2X_COMPILER = $previousCompiler
 }
 
 $runtimeLine = $output | Where-Object { $_ -like 'GodotIL2X:*' } | Select-Object -First 1

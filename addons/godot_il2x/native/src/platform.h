@@ -74,6 +74,15 @@ void *gdil2x_platform_get_symbol(void *p_library, const char *p_name);
 #define GDIL2X_LIBRARY_NAME(name) "lib" name ".so"
 #endif
 
+/* The C compiler IL2X uses on this system when none is named. */
+#ifdef _WIN32
+#define GDIL2X_DEFAULT_IL2X_COMPILER "msvc"
+#elif defined(__APPLE__)
+#define GDIL2X_DEFAULT_IL2X_COMPILER "clang"
+#else
+#define GDIL2X_DEFAULT_IL2X_COMPILER "gcc"
+#endif
+
 /* A thread that runs one function, with a "ready" flag the function may raise.
  * Used for a runtime whose main function has to keep running on a thread of its own. */
 typedef struct gdil2x_worker gdil2x_worker;

@@ -138,6 +138,7 @@ bool gdil2x_mark_get(const char *p_name, char *r_value, size_t p_capacity) {
 static const gdil2x_runtime *const s_runtimes[] = {
 	&gdil2x_runtime_dotnet,
 	&gdil2x_runtime_il2x,
+	&gdil2x_runtime_nativeaot,
 };
 
 static pchar s_library_dir[GDIL2X_PATH_MAX];
@@ -157,6 +158,13 @@ static void load_settings(void) {
 			gdil2x_platform_resolve_path(s_library_dir, PSTR("../godot_il2x.cfg"), path, GDIL2X_PATH_MAX)) {
 		gdil2x_config_load(path);
 	}
+	/* What the person at this computer chose in the editor's GodotIL2X menu: the runtime
+	 * and the compiler of the game. It is in .godot, which is not shared through git, and
+	 * wins over the settings of the project. */
+	pchar project[GDIL2X_PATH_MAX];
+	if (gdil2x_project_dir(project) && gdil2x_platform_resolve_path(project, PSTR(".godot/godot_il2x/local.cfg"), path, GDIL2X_PATH_MAX)) {
+		gdil2x_config_load(path);
+	}
 	if (gdil2x_platform_resolve_path(s_library_dir, PSTR("godot_il2x.cfg"), path, GDIL2X_PATH_MAX)) {
 		gdil2x_config_load(path);
 	}
@@ -164,6 +172,42 @@ static void load_settings(void) {
 	if (gdil2x_platform_resolve_path(s_library_dir, PSTR("godot_il2x_game.cfg"), path, GDIL2X_PATH_MAX)) {
 		gdil2x_config_load(path);
 	}
+}
+
+const char *gdil2x_setting(const char *p_key, const char *p_environment_variable) {
+	static char from_environment[256];
+	if (p_environment_variable != NULL && gdil2x_platform_getenv(p_environment_variable, from_environment, sizeof(from_environment))) {
+		return from_environment;
+	}
+	return gdil2x_config_get(p_key);
+}
+
+const char *gdil2x_il2x_compiler(void) {
+	const char *compiler = gdil2x_setting("il2x_compiler", "GODOT_IL2X_COMPILER");
+	return compiler != NULL && compiler[0] != '\0' ? compiler : GDIL2X_DEFAULT_IL2X_COMPILER;
+}
+
+void gdil2x_target_name(const gdil2x_runtime *p_runtime, char *r_name, size_t p_capacity) {
+	pchar project[GDIL2X_PATH_MAX];
+	if (strcmp(p_runtime->name, "il2x") == 0 && gdil2x_project_dir(project)) {
+		snprintf(r_name, p_capacity, "il2x-%s", gdil2x_il2x_compiler());
+	} else {
+		snprintf(r_name, p_capacity, "%s", p_runtime->name);
+	}
+}
+
+bool gdil2x_game_library_path(const char *p_target, const pchar *p_file, pchar *r_path) {
+	pchar project[GDIL2X_PATH_MAX];
+	pchar folder[GDIL2X_PATH_MAX];
+	pchar target[GDIL2X_PATH_MAX];
+	char relative[160];
+	if (!gdil2x_project_dir(project)) {
+		return gdil2x_platform_resolve_path(s_library_dir, p_file, r_path, GDIL2X_PATH_MAX);
+	}
+	snprintf(relative, sizeof(relative), "game/%s", p_target);
+	return gdil2x_platform_path_from_utf8(relative, target, GDIL2X_PATH_MAX) &&
+			gdil2x_platform_resolve_path(s_library_dir, target, folder, GDIL2X_PATH_MAX) &&
+			gdil2x_platform_resolve_path(folder, p_file, r_path, GDIL2X_PATH_MAX);
 }
 
 static const gdil2x_runtime *find_runtime(const char *p_name) {
@@ -191,7 +235,10 @@ static const gdil2x_runtime *choose_game_runtime(void) {
 		if (gdil2x_platform_resolve_path(s_library_dir, GDIL2X_IL2X_GAME_LIBRARY, path, GDIL2X_PATH_MAX) && gdil2x_platform_file_exists(path)) {
 			return &gdil2x_runtime_il2x;
 		}
-		gdil2x_error("GodotIL2X: no runtime is chosen. Set \"runtime = dotnet\" or \"runtime = il2x\" in godot_il2x.cfg (in a project: addons/godot_il2x/godot_il2x.cfg; in an exported game: next to the executable).");
+		if (gdil2x_platform_resolve_path(s_library_dir, GDIL2X_NATIVEAOT_GAME_LIBRARY, path, GDIL2X_PATH_MAX) && gdil2x_platform_file_exists(path)) {
+			return &gdil2x_runtime_nativeaot;
+		}
+		gdil2x_error("GodotIL2X: no runtime is chosen. Set \"runtime = dotnet\", \"runtime = nativeaot\" or \"runtime = il2x\" in godot_il2x.cfg (in a project: addons/godot_il2x/godot_il2x.cfg; in an exported game: next to the executable).");
 		return NULL;
 	}
 	return find_runtime(name);
@@ -302,11 +349,21 @@ GDIL2X_EXPORT GDExtensionBool godot_il2x_entry(GDExtensionInterfaceGetProcAddres
 	if (gdil2x_platform_getenv("GODOT_IL2X_RUNTIME", game_runtime_from_environment, sizeof(game_runtime_from_environment))) {
 		game_runtime = game_runtime_from_environment;
 	}
+	char target[80];
+	gdil2x_target_name(runtime, target, sizeof(target));
 	if (s_in_editor && game_runtime != NULL && strcmp(game_runtime, runtime->name) != 0) {
-		gdil2x_print("GodotIL2X: %s, runtime: %s in the editor, %s for the game", version.string, runtime->name, game_runtime);
+		if (strcmp(game_runtime, "il2x") == 0) {
+			gdil2x_print("GodotIL2X: %s, runtime: %s in the editor, il2x (%s) for the game", version.string, runtime->name, gdil2x_il2x_compiler());
+		} else {
+			gdil2x_print("GodotIL2X: %s, runtime: %s in the editor, %s for the game", version.string, runtime->name, game_runtime);
+		}
+	} else if (strncmp(target, "il2x-", 5) == 0) {
+		gdil2x_print("GodotIL2X: %s, runtime: %s (%s)", version.string, runtime->name, target + 5);
 	} else {
 		gdil2x_print("GodotIL2X: %s, runtime: %s", version.string, runtime->name);
 	}
+	/* For the game's own code and the tests: what this process runs. */
+	gdil2x_mark_set("GODOT_IL2X_TARGET", target);
 
 	if (!runtime->start()) {
 		return true;

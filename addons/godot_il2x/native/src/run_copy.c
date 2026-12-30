@@ -54,9 +54,7 @@ static const pchar *file_name(const pchar *p_path) {
 	return name;
 }
 
-/* The folder with project.godot above this library, when the library is the one of a
- * project: the .gdextension file is one folder up then. */
-static bool project_dir(pchar *r_path) {
+bool gdil2x_project_dir(pchar *r_path) {
 	pchar path[GDIL2X_PATH_MAX];
 	pchar folder[GDIL2X_PATH_MAX];
 	pchar above[GDIL2X_PATH_MAX];
@@ -84,7 +82,7 @@ bool gdil2x_run_copy(const char *p_kind, const pchar *const *p_sources, int p_co
 	pchar folder_name[96];
 	pchar prefix[64];
 	char text[96];
-	if (!project_dir(project) || !gdil2x_platform_resolve_path(project, RUN_FOLDER, run, GDIL2X_PATH_MAX)) {
+	if (!gdil2x_project_dir(project) || !gdil2x_platform_resolve_path(project, RUN_FOLDER, run, GDIL2X_PATH_MAX)) {
 		return false;
 	}
 

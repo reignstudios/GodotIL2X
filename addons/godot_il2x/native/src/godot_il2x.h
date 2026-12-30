@@ -29,6 +29,15 @@ void gdil2x_config_free(void);
 /* Folder that holds this library, set before a runtime is started. */
 const pchar *gdil2x_library_dir(void);
 
+/* The folder of the Godot project (the one with project.godot), when this library is the
+ * one of a project: the .gdextension file is one folder above it then. False in an
+ * exported game, which has no project folder. */
+bool gdil2x_project_dir(pchar *r_path);
+
+/* A setting that an environment variable overrides. NULL when neither is there. The
+ * result is valid until the next call. */
+const char *gdil2x_setting(const char *p_key, const char *p_environment_variable);
+
 /* Copies of files of the C# side to run, in a project: a build can then write the files
  * themselves while a program runs them (see run_copy.c). p_kind names what the files are
  * ("loader"); r_copies gets the path of the copy of each file. False when this is not a
@@ -67,9 +76,23 @@ typedef struct {
 
 extern const gdil2x_runtime gdil2x_runtime_dotnet;
 extern const gdil2x_runtime gdil2x_runtime_il2x;
+extern const gdil2x_runtime gdil2x_runtime_nativeaot;
 
-/* The game library of the runtime "il2x", next to this library unless the setting
- * "il2x_library" names another place. */
+/* The game library of the runtime "il2x", and the one of the runtime "nativeaot". */
 #define GDIL2X_IL2X_GAME_LIBRARY GDIL2X_LIBRARY_NAME("godot_il2x_game")
+#define GDIL2X_NATIVEAOT_GAME_LIBRARY GDIL2X_LIBRARY_NAME("godot_il2x_game_aot")
+
+/* What builds the game library of IL2X: the setting "il2x_compiler" (the environment
+ * variable GODOT_IL2X_COMPILER), or the compiler IL2X takes first on this system. */
+const char *gdil2x_il2x_compiler(void);
+
+/* What the game is built for: "dotnet", "nativeaot", or "il2x-<compiler>" (in an exported
+ * game, which has one game library and does not know what built it: "il2x"). */
+void gdil2x_target_name(const gdil2x_runtime *p_runtime, char *r_name, size_t p_capacity);
+
+/* Where a game library is. In an exported game: next to this library. In a project each
+ * target has a folder of its own, "game/<target>/" next to this library, so that every
+ * target stays built while another one is played. */
+bool gdil2x_game_library_path(const char *p_target, const pchar *p_file, pchar *r_path);
 
 #endif

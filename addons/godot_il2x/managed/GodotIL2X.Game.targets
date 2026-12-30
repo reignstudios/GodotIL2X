@@ -11,11 +11,15 @@
   </PropertyGroup>
   <ItemGroup>
     <CompilerVisibleProperty Include="GodotIL2XProjectDir" />
+    <CompilerVisibleProperty Include="GodotIL2XGameIsLibrary" />
   </ItemGroup>
 
   <!-- Tells the native library what was built last and where it is. The path is
-       relative to the addon's bin folder, where the file is written. -->
-  <Target Name="GodotIL2XWriteGameSettings" AfterTargets="Build">
+       relative to the addon's bin folder, where the file is written. Only a build for .NET
+       says so: the assemblies that IL2X and .NET AOT compile are not run, and neither the
+       editor nor a game of the project should take the one an export is made of. -->
+  <Target Name="GodotIL2XWriteGameSettings" AfterTargets="Build"
+          Condition="'$(IL2X)' != 'true' And '$(GodotIL2XNativeAot)' != 'true' And '$(GodotIL2XExport)' != 'true'">
     <ItemGroup>
       <GodotIL2XGameSetting Include="# Written by the build of the game's C# project. Do not edit." />
       <GodotIL2XGameSetting Include="dotnet_assembly = $([MSBuild]::MakeRelative('$(GodotIL2XBinDir)', '$(TargetPath)'))" />

@@ -1,9 +1,14 @@
 using System;
+using System.Collections.Generic;
 
 namespace Godot;
 
 /// <summary>
-/// Keeps the text of the C# files out of an exported game. Godot's export takes every file
+/// The C# of an exported game. It gives each export preset the option what
+/// the C# is built for, with the choices of the editor's menu; when a game is exported it
+/// builds the C# for that target and puts the files of the runtime next to the game.
+///
+/// It also keeps the text of the C# files out of the game. Godot's export takes every file
 /// of a kind it knows, and it knows .cs files since C# is a script language. A game needs
 /// none of the text: the classes are in the game's assembly or library. For a script the
 /// path has to stay, because scenes and resources name it, so an empty file goes into the
@@ -14,7 +19,249 @@ namespace Godot;
 [Tool]
 public partial class CSharpExportPlugin : EditorExportPlugin
 {
+    /// <summary>
+    /// The option of an export preset: what the C# of the game is built for. Its values are the
+    /// names of the editor's menu (".NET", ".NET AOT", "IL2X (Clang)", ...) or <see cref="ProjectDefault"/>.
+    /// </summary>
+    public const string RuntimeOption = "godot_il2x/csharp_runtime";
+
+    /// <summary>The value that leaves the choice to the settings of the project (godot_il2x.cfg).</summary>
+    public const string ProjectDefault = "Project Default";
+
+    private const string Category = "C#";
+    private const string AddonBin = "res://addons/godot_il2x/bin/";
+    private const string WorkFolder = "res://.godot/godot_il2x/";
+
     public override string _GetName() => "GodotIL2X";
+
+    public override bool _SupportsPlatform(EditorExportPlatform platform) => true;
+
+    public override Godot.Collections.Array<Godot.Collections.Dictionary> _GetExportOptions(EditorExportPlatform platform)
+    {
+        string[] targets = CSharpTargets.All(platform.GetOsName());
+        string values = ProjectDefault;
+        for (int i = 0; i < targets.Length; i++)
+        {
+            values += "," + CSharpTargets.Title(targets[i]);
+        }
+        var info = new Godot.Collections.Dictionary();
+        info["name"] = RuntimeOption;
+        info["type"] = (int)Variant.Type.String;
+        info["hint"] = (int)PropertyHint.Enum;
+        info["hint_string"] = values;
+        var option = new Godot.Collections.Dictionary();
+        option["option"] = info;
+        option["default_value"] = ProjectDefault;
+        var options = new Godot.Collections.Array<Godot.Collections.Dictionary>();
+        options.Add(option);
+        return options;
+    }
+
+    /// <summary>What the export dialog says under an option that cannot work.</summary>
+    public override string _GetExportOptionWarning(EditorExportPlatform platform, string option)
+    {
+        if (option != RuntimeOption)
+        {
+            return "";
+        }
+        string unsupported = Unsupported(platform);
+        if (unsupported.Length > 0)
+        {
+            return unsupported;
+        }
+        string target = Target();
+        if (!CSharpTargets.IsKnown(target))
+        {
+            return "C#: \"" + target + "\" cannot be built on this system. It is one of: " + string.Join(", ", CSharpTargets.All()) + ".";
+        }
+        string missing = CSharpTargets.Missing(target);
+        return missing.Length > 0 ? "C# for " + CSharpTargets.Title(target) + " cannot be built on this computer now: " + missing + "." : "";
+    }
+
+    /// <summary>
+    /// The target of the preset that is exported: the environment variables GODOT_IL2X_RUNTIME
+    /// and GODOT_IL2X_COMPILER, else the option of the preset, else the settings of the
+    /// project (godot_il2x.cfg). Never the choice of the editor's menu, which is one person's.
+    /// </summary>
+    private string Target()
+    {
+        string target = CSharpBuild.ProjectTarget();
+        string chosen = GetOption(RuntimeOption).AsString();
+        if (chosen.Length > 0 && chosen != ProjectDefault)
+        {
+            target = CSharpTargets.FromTitle(chosen);
+        }
+        string runtime = OS.GetEnvironment("GODOT_IL2X_RUNTIME");
+        string compiler = OS.GetEnvironment("GODOT_IL2X_COMPILER");
+        if (runtime.Length == 0)
+        {
+            runtime = CSharpTargets.Runtime(target);
+        }
+        if (compiler.Length == 0)
+        {
+            compiler = CSharpTargets.Compiler(target);
+        }
+        return CSharpTargets.Make(runtime, compiler);
+    }
+
+    /// <summary>
+    /// Why a platform cannot get its C#, or empty. The C# of a game is compiled on the system
+    /// the game is for, with the compilers of that system.
+    /// </summary>
+    private static string Unsupported(EditorExportPlatform platform)
+    {
+        string system = platform.GetOsName();
+        if (system != "Windows" && system != "Linux" && system != "macOS")
+        {
+            return "C#: GodotIL2X does not export for " + system + " yet (Windows, with Linux and macOS to follow). The exported game would have no C# code.";
+        }
+        if (system != OS.GetName())
+        {
+            return "C#: the C# of a game for " + system + " is compiled on " + system + ". Export this preset in the editor on a computer with " + system + ".";
+        }
+        return "";
+    }
+
+    public override void _ExportBegin(string[] features, bool isDebug, string path, uint flags)
+    {
+        EditorExportPlatform platform = GetExportPlatform();
+        string unsupported = Unsupported(platform);
+        if (unsupported.Length > 0)
+        {
+            FailExport(platform, unsupported);
+            return;
+        }
+        string architecture = GetOption("binary_format/architecture").AsString();
+        if (architecture.Length > 0 && !OS.HasFeature(architecture))
+        {
+            FailExport(platform, "C#: the preset is for the processor " + architecture + ", and the C# of a game is compiled on a computer with that processor.");
+            return;
+        }
+
+        string target = Target();
+        GD.Print("C#: the export is for ", CSharpTargets.Title(target), ".");
+        if (!CSharpBuild.Build(target, true))
+        {
+            IReadOnlyList<CSharpBuildError> errors = CSharpBuild.Errors;
+            for (int i = 0; i < errors.Count; i++)
+            {
+                GD.PrintErr(errors[i].Text);
+                platform.AddMessage(EditorExportPlatform.ExportMessageType.Error, Category, errors[i].Text);
+            }
+            FailExport(platform, "The C# build for " + CSharpTargets.Title(target) + " failed with " + errors.Count + (errors.Count == 1 ? " error." : " errors."));
+            return;
+        }
+
+        string folder = path.Replace('\\', '/');
+        if (!folder.StartsWith("/", StringComparison.Ordinal) && !(folder.Length > 1 && folder[1] == ':'))
+        {
+            folder = ProjectSettings.GlobalizePath("res://" + folder);
+        }
+        int slash = folder.LastIndexOf('/');
+        folder = slash < 0 ? "." : folder.Substring(0, slash);
+
+        // The files of the runtime go next to the game, where the native library of the addon
+        // (which Godot copies there by itself) looks for them.
+        var files = new List<string>();
+        if (target == CSharpTargets.Dotnet)
+        {
+            files.Add(AddonBin + "GodotIL2X.Loader.dll");
+            files.Add(AddonBin + "GodotIL2X.Loader.runtimeconfig.json");
+            // The game's assembly and what it references (the bindings, packages), without debug symbols.
+            string managed = WorkFolder + "bin/Release/";
+            string assembly = "";
+            string[] built = DirAccess.GetFilesAt(managed);
+            for (int i = 0; i < built.Length; i++)
+            {
+                string name = built[i];
+                if (name.EndsWith(".runtimeconfig.json", StringComparison.Ordinal))
+                {
+                    // The loader has its own; the game is never started as a program.
+                    assembly = name.Substring(0, name.Length - ".runtimeconfig.json".Length) + ".dll";
+                }
+                else if (name.EndsWith(".dll", StringComparison.Ordinal) || name.EndsWith(".json", StringComparison.Ordinal))
+                {
+                    files.Add(managed + name);
+                }
+            }
+            // An exported game has no project to read the settings of: a file next to it says what it runs.
+            string settings = WorkFolder + "export/godot_il2x.cfg";
+            DirAccess.MakeDirRecursiveAbsolute(ProjectSettings.GlobalizePath(WorkFolder + "export"));
+            using (FileAccess? file = FileAccess.Open(settings, FileAccess.ModeFlags.Write))
+            {
+                file?.StoreString("# Written by the export of GodotIL2X.\nruntime = dotnet\ndotnet_assembly = " + assembly + "\n");
+            }
+            files.Add(settings);
+        }
+        else
+        {
+            // The game library says by its name which runtime it is: no settings file is needed.
+            files.Add(CSharpTargets.GameLibrary(target));
+        }
+
+        // What an earlier export into this folder left for another runtime would be taken for
+        // this game's: the files this plugin writes, by their names.
+        var kept = new HashSet<string>();
+        for (int i = 0; i < files.Count; i++)
+        {
+            kept.Add(FileName(files[i]));
+        }
+        var known = new List<string>();
+        known.Add(CSharpTargets.LibraryFile("godot_il2x_game"));
+        known.Add(CSharpTargets.LibraryFile("godot_il2x_game_aot"));
+        known.Add("godot_il2x.cfg");
+        known.Add("GodotIL2X.Loader.dll");
+        known.Add("GodotIL2X.Loader.runtimeconfig.json");
+        string release = WorkFolder + "bin/Release/";
+        if (DirAccess.DirExistsAbsolute(ProjectSettings.GlobalizePath(release)))
+        {
+            string[] managedFiles = DirAccess.GetFilesAt(release);
+            for (int i = 0; i < managedFiles.Length; i++)
+            {
+                if (managedFiles[i].EndsWith(".dll", StringComparison.Ordinal) || managedFiles[i].EndsWith(".json", StringComparison.Ordinal))
+                {
+                    known.Add(managedFiles[i]);
+                }
+            }
+        }
+        for (int i = 0; i < known.Count; i++)
+        {
+            string stale = folder + "/" + known[i];
+            if (!kept.Contains(known[i]) && FileAccess.FileExists(stale))
+            {
+                DirAccess.RemoveAbsolute(stale);
+            }
+        }
+
+        for (int i = 0; i < files.Count; i++)
+        {
+            if (!FileAccess.FileExists(files[i]))
+            {
+                FailExport(platform, "C#: a file of the runtime is missing after the build: " + files[i]);
+                return;
+            }
+            AddSharedObject(files[i], ReadOnlySpan<string>.Empty, "");
+        }
+    }
+
+    /// <summary>
+    /// Says why, and makes Godot's export fail. A plugin has no call for that: a message alone
+    /// leaves the export "completed with warnings", with exit code 0 on the command line and
+    /// a game that has no C#. So the plugin names a file to copy that is not there, which
+    /// Godot reports as its own error after ours.
+    /// </summary>
+    private void FailExport(EditorExportPlatform platform, string message)
+    {
+        GD.PrintErr(message);
+        platform.AddMessage(EditorExportPlatform.ExportMessageType.Error, Category, message);
+        AddSharedObject(WorkFolder + "export/the C# of the game was not built (see the errors above)", ReadOnlySpan<string>.Empty, "");
+    }
+
+    private static string FileName(string path)
+    {
+        int slash = path.LastIndexOf('/');
+        return slash < 0 ? path : path.Substring(slash + 1);
+    }
 
     public override void _ExportFile(string path, string type, string[] features)
     {

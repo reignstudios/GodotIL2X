@@ -1,0 +1,293 @@
+using System;
+using System.Collections.Generic;
+
+namespace Godot;
+
+/// <summary>
+/// What the C# of a game can be built for: a runtime, and for IL2X the compiler behind it.
+/// A target has a name (<c>dotnet</c>, <c>nativeaot</c>, <c>il2x-msvc</c>, <c>il2x-clang</c>,
+/// <c>il2x-llvm</c>, <c>il2x-gcc</c>), which is also the name of the folder its game library
+/// is kept in, so every target stays built while another one is played.
+///
+/// This file is part of the addon and is compiled into every game.
+/// </summary>
+public static class CSharpTargets
+{
+    public const string Dotnet = "dotnet";
+    public const string NativeAot = "nativeaot";
+    public const string Il2x = "il2x";
+
+    /// <summary>The compiler IL2X takes first on this system, which is the one a project gets that names none.</summary>
+    public static string DefaultIl2xCompiler()
+    {
+        string system = OS.GetName();
+        return system == "Windows" ? "msvc" : system == "macOS" ? "clang" : "gcc";
+    }
+
+    /// <summary>The targets this system can build, in the order of the menu.</summary>
+    public static string[] All() => All(OS.GetName());
+
+    /// <summary>The targets of a system ("Windows", "Linux", "macOS"); none for another one.</summary>
+    public static string[] All(string system)
+    {
+        if (system != "Windows" && system != "Linux" && system != "macOS")
+        {
+            return System.Array.Empty<string>();
+        }
+        var targets = new List<string>();
+        targets.Add(Dotnet);
+        targets.Add(NativeAot);
+        if (system == "Windows")
+        {
+            // Visual C++ is only on Windows, and IL2X does not build with GCC there.
+            targets.Add("il2x-msvc");
+        }
+        else if (system == "Linux")
+        {
+            targets.Add("il2x-gcc");
+        }
+        targets.Add("il2x-clang");
+        targets.Add("il2x-llvm");
+        return targets.ToArray();
+    }
+
+    /// <summary>The target of a runtime and a compiler of IL2X (which only the runtime il2x uses).</summary>
+    public static string Make(string runtime, string compiler)
+    {
+        if (runtime != Il2x)
+        {
+            return runtime;
+        }
+        return "il2x-" + (compiler.Length > 0 ? compiler : DefaultIl2xCompiler());
+    }
+
+    /// <summary>The runtime of a target: dotnet, nativeaot or il2x.</summary>
+    public static string Runtime(string target) => target.StartsWith("il2x-", StringComparison.Ordinal) ? Il2x : target;
+
+    /// <summary>The compiler of IL2X of a target, or empty.</summary>
+    public static string Compiler(string target) => target.StartsWith("il2x-", StringComparison.Ordinal) ? target.Substring(5) : "";
+
+    /// <summary>True for a name this system can build.</summary>
+    public static bool IsKnown(string target) => Array.IndexOf(All(), target) >= 0;
+
+    /// <summary>The name a person reads: ".NET", ".NET AOT", "IL2X (Clang)".</summary>
+    public static string Title(string target)
+    {
+        switch (target)
+        {
+            case Dotnet: return ".NET";
+            case NativeAot: return ".NET AOT";
+            case "il2x-msvc": return "IL2X (MSVC)";
+            case "il2x-clang": return "IL2X (Clang)";
+            case "il2x-llvm": return "IL2X (LLVM)";
+            case "il2x-gcc": return "IL2X (GCC)";
+            default: return target;
+        }
+    }
+
+    /// <summary>The target with that title. A target's own name is taken too; anything else comes back as it is.</summary>
+    public static string FromTitle(string title)
+    {
+        string[] systems = { "Windows", "Linux" };
+        for (int s = 0; s < systems.Length; s++)
+        {
+            string[] targets = All(systems[s]);
+            for (int i = 0; i < targets.Length; i++)
+            {
+                if (Title(targets[i]) == title)
+                {
+                    return targets[i];
+                }
+            }
+        }
+        return title;
+    }
+
+    /// <summary>The file name of a shared library on this system: name.dll, libname.so, libname.dylib.</summary>
+    public static string LibraryFile(string name)
+    {
+        string system = OS.GetName();
+        return system == "Windows" ? name + ".dll" : system == "macOS" ? "lib" + name + ".dylib" : "lib" + name + ".so";
+    }
+
+    /// <summary>
+    /// The game library of a target in the project, where the native library of the addon
+    /// looks for it (<c>res://addons/godot_il2x/bin/game/&lt;target&gt;/...</c>). Empty for
+    /// .NET, which runs the game's assembly.
+    /// </summary>
+    public static string GameLibrary(string target)
+    {
+        if (target == Dotnet)
+        {
+            return "";
+        }
+        string file = LibraryFile(target == NativeAot ? "godot_il2x_game_aot" : "godot_il2x_game");
+        return "res://addons/godot_il2x/bin/game/" + target + "/" + file;
+    }
+
+    // What was found on this computer, and when it was looked for.
+    private static readonly Dictionary<string, string> s_missing = new Dictionary<string, string>();
+    private static ulong s_checked;
+    private static string s_checkedIl2x = "";
+
+    /// <summary>
+    /// Why a target cannot be built on this computer now, in a few words, or empty when it
+    /// can. Looks for the tools: <c>dotnet</c>, the IL2X compiler, the C compiler or linker.
+    /// What it finds is kept for half a minute.
+    /// </summary>
+    public static string Missing(string target)
+    {
+        string il2x = CSharpBuild.Il2xPath();
+        ulong now = Time.GetTicksMsec();
+        if (s_missing.Count == 0 || now - s_checked > 30000 || il2x != s_checkedIl2x)
+        {
+            s_missing.Clear();
+            s_checked = now;
+            s_checkedIl2x = il2x;
+            Look(il2x);
+        }
+        return s_missing.TryGetValue(target, out string? reason) ? reason : "";
+    }
+
+    /// <summary>Forgets what was found, so that the next question looks again.</summary>
+    public static void LookAgain() => s_missing.Clear();
+
+    private static void Look(string il2x)
+    {
+        bool windows = OS.GetName() == "Windows";
+        bool dotnet = Runs("dotnet", "--version");
+        // Visual Studio's own tool says where its compilers are; elsewhere they are on the PATH.
+        bool msvc = false;
+        bool visualStudioClang = false;
+        bool clang = false;
+        bool gcc = false;
+        if (windows)
+        {
+            string[] installations = VisualStudioFolders();
+            for (int i = 0; i < installations.Length; i++)
+            {
+                string tools = installations[i] + "/VC/Tools/";
+                msvc |= DirAccess.DirExistsAbsolute(tools + "MSVC") && DirAccess.GetDirectoriesAt(tools + "MSVC").Length > 0;
+                visualStudioClang |= FileAccess.FileExists(tools + "Llvm/x64/bin/clang.exe") || FileAccess.FileExists(tools + "Llvm/bin/clang.exe") ||
+                    FileAccess.FileExists(tools + "Llvm/ARM64/bin/clang.exe");
+            }
+            string named = OS.GetEnvironment("IL2X_CLANG");
+            clang = visualStudioClang || (named.Length > 0 && FileAccess.FileExists(named));
+        }
+        else
+        {
+            clang = Runs("clang", "--version");
+            gcc = Runs("gcc", "--version");
+        }
+
+        string il2xMissing = il2x.Length == 0 ? "the IL2X path is not set" : !FileAccess.FileExists(il2x) ? "IL2X was not found at the path that is set" : "";
+        string[] targets = All();
+        for (int i = 0; i < targets.Length; i++)
+        {
+            string target = targets[i];
+            string reason = "";
+            if (!dotnet)
+            {
+                // Every target starts with the C# compiler of the .NET SDK.
+                reason = "the .NET SDK (dotnet) was not found";
+            }
+            else if (target == NativeAot)
+            {
+                if (windows && !msvc)
+                {
+                    reason = "the C++ tools of Visual Studio were not found";
+                }
+                else if (!windows && !clang && !gcc)
+                {
+                    reason = "no clang or gcc was found";
+                }
+            }
+            else if (target != Dotnet)
+            {
+                string compiler = Compiler(target);
+                if (il2xMissing.Length > 0)
+                {
+                    reason = il2xMissing;
+                }
+                else if (compiler == "msvc" && !msvc)
+                {
+                    reason = "the C++ tools of Visual Studio were not found";
+                }
+                else if (windows && compiler == "clang" && !clang)
+                {
+                    reason = "the Clang of Visual Studio was not found";
+                }
+                else if (windows && compiler == "llvm" && !visualStudioClang)
+                {
+                    reason = "the Clang of Visual Studio was not found";
+                }
+                else if (!windows && (compiler == "clang" || compiler == "llvm") && !clang)
+                {
+                    reason = "clang was not found";
+                }
+                else if (compiler == "gcc" && !gcc)
+                {
+                    reason = "gcc was not found";
+                }
+            }
+            if (reason.Length > 0)
+            {
+                s_missing[target] = reason;
+            }
+        }
+        // So that an empty table does not mean "not looked yet".
+        s_missing[""] = "";
+    }
+
+    /// <summary>The folder of the tool that lists the installations of Visual Studio, or empty.</summary>
+    public static string VisualStudioInstallerFolder()
+    {
+        string programs = OS.GetEnvironment("ProgramFiles(x86)");
+        if (programs.Length == 0)
+        {
+            // Some shells do not pass a variable with brackets in its name on.
+            programs = OS.GetEnvironment("ProgramFiles");
+            if (programs.Length == 0)
+            {
+                return "";
+            }
+            programs += " (x86)";
+        }
+        string folder = programs.Replace('\\', '/') + "/Microsoft Visual Studio/Installer";
+        return FileAccess.FileExists(folder + "/vswhere.exe") ? folder : "";
+    }
+
+    private static string[] VisualStudioFolders()
+    {
+        string installer = VisualStudioInstallerFolder();
+        if (installer.Length == 0)
+        {
+            return System.Array.Empty<string>();
+        }
+        using var output = new Godot.Collections.Array();
+        if (OS.Execute(installer + "/vswhere.exe", new[] { "-all", "-prerelease", "-products", "*", "-property", "installationPath" }, output) != 0)
+        {
+            return System.Array.Empty<string>();
+        }
+        var folders = new List<string>();
+        for (int i = 0; i < output.Count; i++)
+        {
+            string[] lines = output[i].AsString().Replace("\r", "").Split('\n');
+            for (int l = 0; l < lines.Length; l++)
+            {
+                string line = lines[l].Trim();
+                if (line.Length > 0)
+                {
+                    folders.Add(line.Replace('\\', '/'));
+                }
+            }
+        }
+        return folders.ToArray();
+    }
+
+    private static bool Runs(string program, string argument)
+    {
+        using var output = new Godot.Collections.Array();
+        return OS.Execute(program, new[] { argument }, output) == 0;
+    }
+}

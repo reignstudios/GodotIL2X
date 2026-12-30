@@ -14,6 +14,21 @@
     <BaseOutputPath>$(GodotIL2XWorkDir)bin\</BaseOutputPath>
   </PropertyGroup>
 
+  <!-- .NET AOT: "dotnet publish -p:GodotIL2XNativeAot=true" compiles the game to a native
+       library with .NET's own ahead-of-time compiler (the runtime "nativeaot"). It has
+       folders of its own, so that it and the other builds do not undo each other's work. -->
+  <PropertyGroup Condition="'$(GodotIL2XNativeAot)' == 'true'">
+    <BaseIntermediateOutputPath>$(GodotIL2XWorkDir)nativeaot\obj\</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(GodotIL2XWorkDir)nativeaot\bin\</BaseOutputPath>
+  </PropertyGroup>
+
+  <!-- "il2x publish" builds the project with the property IL2X and the symbol IL2X, so its
+       assembly can be another one than that for .NET ("#if IL2X"): folders of its own too. -->
+  <PropertyGroup Condition="'$(IL2X)' == 'true'">
+    <BaseIntermediateOutputPath>$(GodotIL2XWorkDir)il2x\cs\obj\</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(GodotIL2XWorkDir)il2x\cs\bin\</BaseOutputPath>
+  </PropertyGroup>
+
   <Import Project="Sdk.props" Sdk="Microsoft.NET.Sdk" />
 
   <PropertyGroup>
@@ -28,6 +43,20 @@
     <DefaultItemExcludes>$(DefaultItemExcludes);addons/godot_il2x/**;.godot/**</DefaultItemExcludes>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(GodotIL2XNativeAot)' == 'true'">
+    <PublishAot>true</PublishAot>
+    <!-- .NET's compiler makes a native library only of a library. The source generator is
+         told that this library is the game, and writes the entry method godot_il2x_init
+         into it, without Main. -->
+    <OutputType>Library</OutputType>
+    <NativeLib>Shared</NativeLib>
+    <GodotIL2XGameIsLibrary>true</GodotIL2XGameIsLibrary>
+    <SelfContained>true</SelfContained>
+    <!-- For the system and processor the build runs on, unless -r names another. -->
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(NETCoreSdkRuntimeIdentifier)</RuntimeIdentifier>
+    <PublishDir>$(GodotIL2XWorkDir)nativeaot\publish\</PublishDir>
+  </PropertyGroup>
+
   <ItemGroup>
     <!-- The script language (C# in Godot's "Create Script" window, .cs files attached to
          nodes) and the build from the editor: C# source that every game compiles in, so
@@ -35,13 +64,21 @@
     <Compile Include="$(GodotIL2XManagedDir)GodotIL2X.Scripting\**\*.cs" LinkBase="GodotIL2X.Scripting" />
   </ItemGroup>
 
+  <!-- What only the game's own project is built with. The projects of the addon are the same
+       for every runtime, so none of them is compiled again when another target is built. -->
+  <PropertyGroup>
+    <GodotIL2XGameProperties>IL2X;CustomAfterMicrosoftCommonTargets;GodotIL2XNativeAot;GodotIL2XExport</GodotIL2XGameProperties>
+  </PropertyGroup>
+
   <ItemGroup>
-    <ProjectReference Include="$(GodotIL2XManagedDir)GodotIL2X.Bindings\GodotIL2X.Bindings.csproj" />
+    <ProjectReference Include="$(GodotIL2XManagedDir)GodotIL2X.Bindings\GodotIL2X.Bindings.csproj"
+                      GlobalPropertiesToRemove="$(GodotIL2XGameProperties)" />
     <!-- Runs in the compiler: writes the registration of the game's node classes,
          godot_il2x_init and Main. -->
     <ProjectReference Include="$(GodotIL2XManagedDir)GodotIL2X.SourceGenerators\GodotIL2X.SourceGenerators.csproj"
                       OutputItemType="Analyzer"
-                      ReferenceOutputAssembly="false" />
+                      ReferenceOutputAssembly="false"
+                      GlobalPropertiesToRemove="$(GodotIL2XGameProperties)" />
   </ItemGroup>
 
   <ItemGroup>
@@ -54,7 +91,7 @@
                       ReferenceOutputAssembly="false"
                       Private="false"
                       SetConfiguration="Configuration=Release"
-                      GlobalPropertiesToRemove="IL2X;CustomAfterMicrosoftCommonTargets" />
+                      GlobalPropertiesToRemove="$(GodotIL2XGameProperties)" />
   </ItemGroup>
 
 </Project>

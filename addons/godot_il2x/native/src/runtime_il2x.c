@@ -27,7 +27,7 @@ typedef void(IL2X_CALL *il2x_shutdown_fn)(void);
 #define STOP_TIMEOUT_MS 5000
 
 #define STARTED_MARK "GODOT_IL2X_STARTED_IL2X"
-#define PUBLISH_HINT "Publish the game with IL2X first: run addons/godot_il2x/tools/publish.ps1 in the project folder."
+#define PUBLISH_HINT "Build it first: in the editor with the runtime IL2X chosen, or with addons/godot_il2x/tools/publish.ps1 in the project folder."
 
 static il2x_main_fn s_main = NULL;
 static il2x_shutdown_fn s_shutdown = NULL;
@@ -71,7 +71,10 @@ static bool il2x_start(void) {
 		resolved = gdil2x_platform_path_from_utf8(setting, game_relative, GDIL2X_PATH_MAX) &&
 				gdil2x_platform_resolve_path(library_dir, game_relative, game_path, GDIL2X_PATH_MAX);
 	} else {
-		resolved = gdil2x_platform_resolve_path(library_dir, GDIL2X_IL2X_GAME_LIBRARY, game_path, GDIL2X_PATH_MAX);
+		/* In a project: the game library of the chosen compiler. */
+		char target[80];
+		gdil2x_target_name(&gdil2x_runtime_il2x, target, sizeof(target));
+		resolved = gdil2x_game_library_path(target, GDIL2X_IL2X_GAME_LIBRARY, game_path);
 	}
 	if (!resolved) {
 		gdil2x_error("GodotIL2X: the path of the game's IL2X library is not usable.");

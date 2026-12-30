@@ -16,9 +16,11 @@ public sealed class CSharpBuildError
 }
 
 /// <summary>
-/// Builds the C# of the project from inside the editor: what <c>dotnet build</c> does on
-/// the command line, and for the runtime "il2x" what <c>addons/godot_il2x/tools/publish.ps1</c>
-/// does. The editor plugin <see cref="CSharpBuildPlugin"/> runs it before the game is played.
+/// Builds the C# of the project from inside the editor, for the target the game is played
+/// on or exported for: what <c>dotnet build</c> does for .NET, <c>dotnet publish</c> with
+/// .NET's own ahead-of-time compiler for .NET AOT, and <c>il2x publish</c> for IL2X. The
+/// editor plugin <see cref="CSharpBuildPlugin"/> runs it before the game is played, and
+/// <see cref="CSharpExportPlugin"/> when a game is exported.
 ///
 /// This file is part of the addon and is compiled into every game.
 /// </summary>
@@ -27,18 +29,24 @@ public static class CSharpBuild
     private const string AddonFolder = "res://addons/godot_il2x/";
     private const string SettingsFile = AddonFolder + "godot_il2x.cfg";
     private const string GameSettingsFile = AddonFolder + "bin/godot_il2x_game.cfg";
-    private const string PublishScript = AddonFolder + "tools/publish.ps1";
-    private const string Il2xGameLibrary = AddonFolder + "bin/godot_il2x_game.dll";
     private const string LoaderFile = AddonFolder + "bin/GodotIL2X.Loader.dll";
     // Where the native library notes which loader this process runs: "<process id>|<path>".
     private const string LoaderMark = "GODOT_IL2X_LOADER";
-    private const string PublishedStamp = "res://.godot/godot_il2x/il2x/published.txt";
+    // What a build writes that is not part of the project: Godot does not scan it, and git ignores it.
+    private const string WorkFolder = "res://.godot/godot_il2x/";
+    // What the person at this computer chose in the editor's menu. The native library reads it too.
+    private const string LocalSettingsFile = WorkFolder + "local.cfg";
+    // The sources the assembly the editor runs was made of, when a publish was to follow.
+    private const string EditorBuildStamp = WorkFolder + "bin/editor_build.txt";
+    private const string ApiFile = AddonFolder + "native/godot_api/extension_api.json";
 
     /// <summary>The name of the editor's setting for the place of the IL2X compiler.</summary>
     public const string Il2xPathSetting = "godot_il2x/il2x_compiler_path";
 
     private static readonly List<CSharpBuildError> s_errors = new List<CSharpBuildError>();
     private static string s_output = "";
+    private static double s_seconds;
+    private static bool s_upToDate;
 
     /// <summary>The errors of the last build.</summary>
     public static IReadOnlyList<CSharpBuildError> Errors => s_errors;
@@ -46,7 +54,16 @@ public static class CSharpBuild
     /// <summary>Everything the last build printed.</summary>
     public static string Output => s_output;
 
-    /// <summary>The runtime of the game: the setting <c>runtime</c>, or the environment variable GODOT_IL2X_RUNTIME.</summary>
+    /// <summary>How long the last build took, in seconds.</summary>
+    public static double Seconds => s_seconds;
+
+    /// <summary>True when the last build found the target built already and ran no compiler.</summary>
+    public static bool WasUpToDate => s_upToDate;
+
+    /// <summary>
+    /// The runtime of the game: the environment variable GODOT_IL2X_RUNTIME, else what was
+    /// chosen in the editor's menu on this computer, else the setting <c>runtime</c> of the project.
+    /// </summary>
     public static string GameRuntime()
     {
         string fromEnvironment = OS.GetEnvironment("GODOT_IL2X_RUNTIME");
@@ -54,11 +71,73 @@ public static class CSharpBuild
         {
             return fromEnvironment;
         }
-        return Setting(SettingsFile, "runtime") ?? "dotnet";
+        return Setting(LocalSettingsFile, "runtime") ?? Setting(SettingsFile, "runtime") ?? CSharpTargets.Dotnet;
     }
 
-    /// <summary>What builds the game library of IL2X: the setting <c>il2x_compiler</c> (msvc, clang or llvm), msvc without it.</summary>
-    public static string Il2xCompiler() => Setting(SettingsFile, "il2x_compiler") ?? "msvc";
+    /// <summary>
+    /// What builds the game library of IL2X (msvc, clang, llvm, gcc): the environment variable
+    /// GODOT_IL2X_COMPILER, else the choice of the menu, else the setting <c>il2x_compiler</c>
+    /// of the project, else the compiler IL2X takes first on this system.
+    /// </summary>
+    public static string Il2xCompiler()
+    {
+        string fromEnvironment = OS.GetEnvironment("GODOT_IL2X_COMPILER");
+        if (fromEnvironment.Length > 0)
+        {
+            return fromEnvironment;
+        }
+        return Setting(LocalSettingsFile, "il2x_compiler") ?? Setting(SettingsFile, "il2x_compiler") ?? CSharpTargets.DefaultIl2xCompiler();
+    }
+
+    /// <summary>What the game is played on: see <see cref="CSharpTargets"/>.</summary>
+    public static string GameTarget() => CSharpTargets.Make(GameRuntime(), Il2xCompiler());
+
+    /// <summary>
+    /// What the settings of the project say (godot_il2x.cfg, which is shared through git),
+    /// whatever was chosen in the menu. An export preset that names nothing is exported for it.
+    /// </summary>
+    public static string ProjectTarget()
+    {
+        return CSharpTargets.Make(Setting(SettingsFile, "runtime") ?? CSharpTargets.Dotnet, Setting(SettingsFile, "il2x_compiler") ?? "");
+    }
+
+    /// <summary>
+    /// The environment variable that decides the runtime of the game in this editor, when
+    /// one does (it wins over the menu), or empty.
+    /// </summary>
+    public static string TargetSetByEnvironment()
+    {
+        return OS.GetEnvironment("GODOT_IL2X_RUNTIME").Length > 0 ? "GODOT_IL2X_RUNTIME" :
+            OS.GetEnvironment("GODOT_IL2X_COMPILER").Length > 0 ? "GODOT_IL2X_COMPILER" : "";
+    }
+
+    /// <summary>
+    /// Makes a target the one the game is played on, on this computer: the next Play builds
+    /// for it. It is written to a file in .godot, which git ignores, so the choice changes
+    /// nothing of the project that is shared.
+    /// </summary>
+    public static bool ChooseGameTarget(string target)
+    {
+        if (!CSharpTargets.IsKnown(target))
+        {
+            return false;
+        }
+        DirAccess.MakeDirRecursiveAbsolute(ProjectSettings.GlobalizePath(WorkFolder));
+        using FileAccess? file = FileAccess.Open(LocalSettingsFile, FileAccess.ModeFlags.Write);
+        if (file == null)
+        {
+            return false;
+        }
+        file.StoreString("# The C# runtime the game is played on, as chosen in the editor's GodotIL2X menu on this computer.\n" +
+            "# It wins over addons/godot_il2x/godot_il2x.cfg. Remove the file to go back to the project's setting.\n" +
+            "runtime = " + CSharpTargets.Runtime(target) + "\n");
+        string compiler = CSharpTargets.Compiler(target);
+        if (compiler.Length > 0)
+        {
+            file.StoreString("il2x_compiler = " + compiler + "\n");
+        }
+        return true;
+    }
 
     /// <summary>
     /// The assembly the .NET runtime loads, as the last build wrote it down, with the time it
@@ -134,76 +213,194 @@ public static class CSharpBuild
         return slash < 0 ? path : path.Substring(slash + 1);
     }
 
+    /// <summary>Builds for the target the game is played on. See <see cref="Build"/>.</summary>
+    public static bool Run() => Build(GameTarget(), false);
+
     /// <summary>
-    /// Builds. For the runtime "dotnet": the C# project in Debug. For "il2x": the publish, which
-    /// builds the C# project in Release and compiles it to the game library; it is left out
-    /// when the source files are those of the last publish and none is newer than the game
-    /// library. Blocks until the build is done.
+    /// Builds the C# of the project for a target, and blocks until that is done.
+    /// .NET: the C# project in Debug (in Release for an export). .NET AOT and IL2X: the
+    /// publish, which builds the C# project in Release and compiles it to the game library of
+    /// the target; it is left out when the source files are those the library was made of, so
+    /// going back to a target that is built costs nothing. The editor runs C# on .NET whatever
+    /// the game runs on, so for Play the build for .NET comes first with every target.
     /// Returns true when the game can run; otherwise <see cref="Errors"/> says why not.
     /// </summary>
-    public static bool Run()
+    public static bool Build(string target, bool forExport)
     {
         s_errors.Clear();
         s_output = "";
+        s_seconds = 0;
+        s_upToDate = false;
         string? project = FindProject();
         if (project == null)
         {
             return false;
         }
-        string runtime = GameRuntime();
-        if (runtime == "il2x")
+        if (!CSharpTargets.IsKnown(target))
         {
-            return Publish(project);
-        }
-        if (runtime != "dotnet")
-        {
-            Fail("The setting \"runtime\" of " + SettingsFile + " is \"" + runtime + "\": the editor can build for dotnet and il2x.");
+            Fail("The C# runtime \"" + target + "\" cannot be built on this system. It is one of: " + string.Join(", ", CSharpTargets.All()) +
+                " (the settings runtime and il2x_compiler of " + SettingsFile + ", or the GodotIL2X menu of the editor).");
             return false;
         }
-        GD.Print("C#: dotnet build ", FileName(project));
-        return Execute("dotnet", new[] { "build", project, "-c", "Debug", "-nologo", "-v:m", "-clp:NoSummary" }, "dotnet build");
+        ulong start = Time.GetTicksMsec();
+        bool succeeded;
+        if (target == CSharpTargets.Dotnet)
+        {
+            succeeded = BuildForDotnet(project, forExport);
+        }
+        else
+        {
+            string sources = SourcesText();
+            succeeded = (forExport || BuildForEditor(project, sources)) && Publish(target, project, sources);
+        }
+        s_seconds = (Time.GetTicksMsec() - start) / 1000.0;
+        if (succeeded)
+        {
+            ulong tenths = (Time.GetTicksMsec() - start + 50) / 100;
+            string seconds = (tenths / 10) + "." + (tenths % 10) + " s";
+            GD.Print("C#: ", CSharpTargets.Title(target), s_upToDate ? " is built already (checked in " + seconds + ")" : " built in " + seconds);
+        }
+        return succeeded;
     }
 
-    private static bool Publish(string project)
+    private static bool BuildForDotnet(string project, bool forExport)
     {
-        string compiler = Il2xCompiler();
-        if (compiler != "msvc" && compiler != "clang" && compiler != "llvm")
+        string configuration = forExport ? "Release" : "Debug";
+        GD.Print("C#: dotnet build ", FileName(project), " (", configuration, ")");
+        var arguments = new List<string> { "build", project, "-c", configuration, "-nologo", "-v:m", "-clp:NoSummary" };
+        if (forExport)
         {
-            Fail("The setting \"il2x_compiler\" of " + SettingsFile + " is \"" + compiler + "\": it is msvc, clang or llvm.");
-            return false;
+            // The editor goes on with the assembly it has.
+            arguments.Add("-p:GodotIL2XExport=true");
         }
-        string library = ProjectSettings.GlobalizePath(Il2xGameLibrary);
-        // What the game library is made of: the compiler, and which source files there are.
-        ulong newest = 0;
-        int count = 0;
-        uint names = 0;
-        Sources("res://", 0, ref newest, ref count, ref names);
-        string made = compiler + " " + count + " " + names;
-        string stamp = FileAccess.FileExists(PublishedStamp) ? FileAccess.GetFileAsString(PublishedStamp).Trim() : "";
-        // A file time is in whole seconds: a source of the same second as the library counts as newer.
-        if (stamp == made && FileAccess.FileExists(library) && newest < FileAccess.GetModifiedTime(library))
+        return Execute("dotnet", arguments.ToArray(), "dotnet build");
+    }
+
+    /// <summary>
+    /// The build the editor itself runs, before a publish for another runtime: with it the
+    /// editor knows the new classes, and an error of the C# compiler is found in seconds.
+    /// Left out when the assembly that is there was made of these sources.
+    /// </summary>
+    private static bool BuildForEditor(string project, string sources)
+    {
+        string stampFile = ProjectSettings.GlobalizePath(EditorBuildStamp);
+        string built = BuiltAssemblyStamp();
+        if (built.Length > 0 && FileAccess.FileExists(stampFile) && FileAccess.GetFileAsString(stampFile) == sources + "\n" + built)
         {
             return true;
         }
-        string il2x = Il2xPath();
-        if (il2x.Length == 0)
-        {
-            Fail("The IL2X compiler is not known, and the game runs on IL2X (\"runtime = il2x\" in " + SettingsFile + "). Set its place in Editor Settings > GodotIL2X > IL2X Compiler Path, or in the environment variable IL2X.");
-            return false;
-        }
-        if (!FileAccess.FileExists(il2x))
-        {
-            Fail("The IL2X compiler was not found: " + il2x);
-            return false;
-        }
-        GD.Print("C#: il2x publish ", FileName(project), " (", compiler, ")");
-        string shell = OS.GetName() == "Windows" ? "powershell" : "pwsh";
-        string script = ProjectSettings.GlobalizePath(PublishScript);
-        if (!Execute(shell, new[] { "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script, "-IL2X", il2x, "-Compiler", compiler }, "the publish with IL2X"))
+        if (!BuildForDotnet(project, false))
         {
             return false;
         }
-        using FileAccess? file = FileAccess.Open(PublishedStamp, FileAccess.ModeFlags.Write);
+        using FileAccess? file = FileAccess.Open(stampFile, FileAccess.ModeFlags.Write);
+        file?.StoreString(sources + "\n" + BuiltAssemblyStamp());
+        return true;
+    }
+
+    private static bool Publish(string target, string project, string sources)
+    {
+        bool il2x = CSharpTargets.Runtime(target) == CSharpTargets.Il2x;
+        string compiler = CSharpTargets.Compiler(target);
+        string library = ProjectSettings.GlobalizePath(CSharpTargets.GameLibrary(target));
+        string folder = library.Substring(0, library.LastIndexOf('/'));
+        string stampFile = folder + "/built.txt";
+        string il2xPath = il2x ? Il2xPath() : "";
+
+        // What the game library is made of: which source files there are, and for IL2X which compiler.
+        string made = sources;
+        if (il2x && il2xPath.Length > 0 && FileAccess.FileExists(il2xPath))
+        {
+            made += " " + FileAccess.GetModifiedTime(il2xPath) + " " + il2xPath;
+        }
+        string stamp = FileAccess.FileExists(stampFile) ? FileAccess.GetFileAsString(stampFile).Trim() : "";
+        // No note at all: the library was published in a terminal (publish.ps1). It is taken when it
+        // is newer than every source file. (A file time is in whole seconds: the same second is not newer.)
+        if (FileAccess.FileExists(library) && (stamp == made || (stamp.Length == 0 && NewestSource() < FileAccess.GetModifiedTime(library))))
+        {
+            if (stamp.Length == 0)
+            {
+                using FileAccess? note = FileAccess.Open(stampFile, FileAccess.ModeFlags.Write);
+                note?.StoreString(made);
+            }
+            s_upToDate = true;
+            return true;
+        }
+
+        string name = FileName(project);
+        name = name.Substring(0, name.Length - ".csproj".Length);
+        string work = ProjectSettings.GlobalizePath(WorkFolder);
+        string[] built;
+        if (il2x)
+        {
+            if (il2xPath.Length == 0)
+            {
+                Fail("The IL2X compiler is not known, and the game is to run on " + CSharpTargets.Title(target) + ". Set its place in the GodotIL2X menu of the editor (\"Set the IL2X Path...\"), or in the environment variable IL2X.");
+                return false;
+            }
+            if (!FileAccess.FileExists(il2xPath))
+            {
+                Fail("The IL2X compiler was not found: " + il2xPath);
+                return false;
+            }
+            string output = work + "il2x/" + compiler;
+            GD.Print("C#: il2x publish ", FileName(project), " (", compiler, "). The first time takes minutes; the editor waits.");
+            // --strict: a place IL2X cannot compile is an error here, not an exception when the game runs.
+            if (!Execute(il2xPath, new[] { "publish", project, "--output-type", "library", "--compiler", compiler, "--strict", "-o", output }, "the publish with IL2X"))
+            {
+                return false;
+            }
+            string binaries = compiler == "llvm" ? output + "/llvm/bin/" : output + "/c/bin/" + compiler + "/";
+            built = new[] { binaries + name + ".dll", binaries + "lib" + name + ".so", binaries + name + ".so", binaries + "lib" + name + ".dylib", binaries + name + ".dylib" };
+        }
+        else
+        {
+            GD.Print("C#: dotnet publish ", FileName(project), " (.NET AOT). The first time takes a minute; the editor waits.");
+            // On Windows the build asks Visual Studio where its linker is. With Visual Studio 2026
+            // that question prints an error unless the folder of Visual Studio's installer is on
+            // the PATH, and the build then takes the error for the linker's place.
+            string path = OS.GetEnvironment("PATH");
+            string installer = CSharpTargets.VisualStudioInstallerFolder().Replace('/', '\\');
+            bool widened = installer.Length > 0 && path.IndexOf(installer, StringComparison.OrdinalIgnoreCase) < 0;
+            if (widened)
+            {
+                OS.SetEnvironment("PATH", path + ";" + installer);
+            }
+            bool published = Execute("dotnet", new[] { "publish", project, "-c", "Release", "-p:GodotIL2XNativeAot=true", "-nologo", "-v:m", "-clp:NoSummary" }, "the publish with .NET AOT");
+            if (widened)
+            {
+                OS.SetEnvironment("PATH", path);
+            }
+            if (!published)
+            {
+                return false;
+            }
+            string binaries = work + "nativeaot/publish/";
+            built = new[] { binaries + name + ".dll", binaries + "lib" + name + ".so", binaries + name + ".so", binaries + "lib" + name + ".dylib", binaries + name + ".dylib" };
+        }
+
+        string? from = null;
+        for (int i = 0; i < built.Length && from == null; i++)
+        {
+            if (FileAccess.FileExists(built[i]))
+            {
+                from = built[i];
+            }
+        }
+        if (from == null)
+        {
+            Fail("The publish for " + CSharpTargets.Title(target) + " did not write the game library: " + built[0]);
+            return false;
+        }
+        // Where the native library of the addon looks for it, and an export takes it from.
+        DirAccess.MakeDirRecursiveAbsolute(folder);
+        Error copied = DirAccess.CopyAbsolute(from, library);
+        if (copied != Error.Ok)
+        {
+            Fail("The game library could not be copied to " + library + " (" + copied + ").");
+            return false;
+        }
+        using FileAccess? file = FileAccess.Open(stampFile, FileAccess.ModeFlags.Write);
         file?.StoreString(made);
         return true;
     }
@@ -251,33 +448,53 @@ public static class CSharpBuild
     }
 
     /// <summary>
-    /// The files the game library is made of, below a folder of the project: the time of the
-    /// newest, how many there are, and a number made of their paths (so that a file which was
-    /// removed or renamed is noticed, too).
+    /// What a game library is made of, as one short text: a hash of the paths of the source
+    /// files and of what is in them, and the API the bindings are written from. So a file that
+    /// is changed and changed back, or checked out again, costs no publish.
     /// </summary>
-    private static void Sources(string folder, int depth, ref ulong newest, ref int count, ref uint names)
+    private static string SourcesText()
+    {
+        var files = new List<string>();
+        Sources("res://", 0, files);
+        files.Sort(string.CompareOrdinal);
+        var text = new System.Text.StringBuilder();
+        for (int i = 0; i < files.Count; i++)
+        {
+            text.Append(files[i]).Append(' ').Append(FileAccess.GetMd5(files[i])).Append('\n');
+        }
+        text.Append(FileAccess.FileExists(ApiFile) ? FileAccess.GetModifiedTime(ApiFile) : 0);
+        // FNV-1a over the list.
+        ulong hash = 14695981039346656037;
+        for (int i = 0; i < text.Length; i++)
+        {
+            hash = unchecked((hash ^ text[i]) * 1099511628211);
+        }
+        return files.Count + " " + hash;
+    }
+
+    private static ulong NewestSource()
+    {
+        var files = new List<string>();
+        Sources("res://", 0, files);
+        ulong newest = 0;
+        for (int i = 0; i < files.Count; i++)
+        {
+            newest = Math.Max(newest, FileAccess.GetModifiedTime(files[i]));
+        }
+        return newest;
+    }
+
+    /// <summary>The files a build reads, below a folder of the project.</summary>
+    private static void Sources(string folder, int depth, List<string> found)
     {
         string[] files = DirAccess.GetFilesAt(folder);
         for (int i = 0; i < files.Length; i++)
         {
             string name = files[i];
             if (name.EndsWith(".cs", StringComparison.Ordinal) || name.EndsWith(".csproj", StringComparison.Ordinal) ||
-                name.EndsWith(".props", StringComparison.Ordinal) || name.EndsWith(".targets", StringComparison.Ordinal))
+                name.EndsWith(".props", StringComparison.Ordinal) || name.EndsWith(".targets", StringComparison.Ordinal) || name == "global.json")
             {
-                string path = folder + name;
-                ulong time = FileAccess.GetModifiedTime(path);
-                if (time > newest)
-                {
-                    newest = time;
-                }
-                count++;
-                uint hash = 2166136261;
-                for (int c = 0; c < path.Length; c++)
-                {
-                    hash = unchecked((hash ^ path[c]) * 16777619);
-                }
-                // A sum, so that the order the folders are listed in does not matter.
-                names = unchecked(names + hash);
+                found.Add(folder + name);
             }
         }
         if (depth > 32)
@@ -293,7 +510,7 @@ public static class CSharpBuild
             {
                 continue;
             }
-            Sources(folder + name + "/", depth + 1, ref newest, ref count, ref names);
+            Sources(folder + name + "/", depth + 1, found);
         }
     }
 
@@ -452,9 +669,16 @@ public partial class CSharpBuildPlugin : EditorPlugin
 
     private const string ExtensionFile = "godot_il2x.gdextension";
 
+    // The entries of the menu after the targets.
+    private const int BuildEntry = 100;
+    private const int Il2xPathEntry = 101;
+
     private VBoxContainer? _panel;
     private Label? _summary;
     private ItemList? _list;
+    private MenuButton? _menu;
+    private FileDialog? _il2xDialog;
+    private string[] _menuTargets = System.Array.Empty<string>();
     // The assembly the C# code of the editor was loaded from, as CSharpBuild.BuiltAssemblyStamp gives it.
     private string _loaded = "";
     private CSharpExportPlugin? _export;
@@ -490,6 +714,27 @@ public partial class CSharpBuildPlugin : EditorPlugin
         info["hint"] = (int)PropertyHint.GlobalFile;
         info["hint_string"] = "*.exe,*";
         settings.AddPropertyInfo(info);
+
+        // The menu, in the bar at the top of the editor, next to the buttons that play the game.
+        _menu = new MenuButton();
+        _menu.Name = "GodotIL2XMenu";
+        _menu.Flat = false;
+        _menu.TooltipText = "GodotIL2X: the C# runtime the game is played on, and the C# build.";
+        PopupMenu popup = _menu.GetPopup();
+        popup.AboutToPopup += FillMenu;
+        popup.IdPressed += MenuChosen;
+        AddControlToContainer(CustomControlContainer.Toolbar, _menu);
+        // In front of the play buttons, where a person looks before pressing Play.
+        Node bar = _menu.GetParent();
+        for (int i = 0; i < bar.GetChildCount(); i++)
+        {
+            if (bar.GetChild(i).GetClass() == "EditorRunBar")
+            {
+                bar.MoveChild(_menu, i);
+                break;
+            }
+        }
+        ShowTarget();
     }
 
     public override void _ExitTree()
@@ -499,6 +744,17 @@ public partial class CSharpBuildPlugin : EditorPlugin
         {
             RemoveExportPlugin(_export);
             _export = null;
+        }
+        if (_menu != null)
+        {
+            RemoveControlFromContainer(CustomControlContainer.Toolbar, _menu);
+            _menu.QueueFree();
+            _menu = null;
+        }
+        if (_il2xDialog != null)
+        {
+            _il2xDialog.QueueFree();
+            _il2xDialog = null;
         }
         if (_panel != null)
         {
@@ -525,6 +781,152 @@ public partial class CSharpBuildPlugin : EditorPlugin
     private void BuildFromMenu()
     {
         BuildNow();
+    }
+
+    /// <summary>What the game is played on: dotnet, nativeaot, il2x-msvc, il2x-clang, il2x-llvm or il2x-gcc.</summary>
+    [Export]
+    public string GameTarget() => CSharpBuild.GameTarget();
+
+    /// <summary>
+    /// Makes a target the one the next Play builds for and starts, as the menu does. False for
+    /// a name this system does not build, and when an environment variable decides.
+    /// </summary>
+    [Export]
+    public bool ChooseTarget(string target)
+    {
+        if (CSharpBuild.TargetSetByEnvironment().Length > 0 || !CSharpBuild.ChooseGameTarget(target))
+        {
+            return false;
+        }
+        ShowTarget();
+        return true;
+    }
+
+    /// <summary>
+    /// The targets of this system as the menu lists them, one line each:
+    /// <c>name|title|why it cannot be built here now</c> (the last part empty when it can).
+    /// </summary>
+    [Export]
+    public string[] TargetLines()
+    {
+        string[] targets = CSharpTargets.All();
+        var lines = new string[targets.Length];
+        for (int i = 0; i < targets.Length; i++)
+        {
+            lines[i] = targets[i] + "|" + CSharpTargets.Title(targets[i]) + "|" + CSharpTargets.Missing(targets[i]);
+        }
+        return lines;
+    }
+
+    /// <summary>What the menu's button says: the target the game is played on.</summary>
+    [Export]
+    public string MenuButtonText() => _menu != null ? _menu.Text : "";
+
+    /// <summary>The entries of the menu as it would open now, one line each, for the tests.</summary>
+    [Export]
+    public string[] MenuLines()
+    {
+        if (_menu == null)
+        {
+            return System.Array.Empty<string>();
+        }
+        FillMenu();
+        PopupMenu popup = _menu.GetPopup();
+        var lines = new string[popup.ItemCount];
+        for (int i = 0; i < lines.Length; i++)
+        {
+            lines[i] = (popup.IsItemSeparator(i) ? "-- " : popup.IsItemChecked(i) ? "(x) " : popup.IsItemRadioCheckable(i) ? "( ) " : "") +
+                popup.GetItemText(i) + (popup.IsItemDisabled(i) && !popup.IsItemSeparator(i) ? " [disabled]" : "");
+        }
+        return lines;
+    }
+
+    private void ShowTarget()
+    {
+        if (_menu != null)
+        {
+            _menu.Text = "GodotIL2X: " + CSharpTargets.Title(CSharpBuild.GameTarget());
+        }
+    }
+
+    private void FillMenu()
+    {
+        if (_menu == null)
+        {
+            return;
+        }
+        PopupMenu popup = _menu.GetPopup();
+        popup.Clear();
+        string current = CSharpBuild.GameTarget();
+        string environment = CSharpBuild.TargetSetByEnvironment();
+        popup.AddSeparator(environment.Length > 0 ? "Play the game on (set by " + environment + ")" : "Play the game on");
+        _menuTargets = CSharpTargets.All();
+        for (int i = 0; i < _menuTargets.Length; i++)
+        {
+            string target = _menuTargets[i];
+            string missing = CSharpTargets.Missing(target);
+            popup.AddRadioCheckItem(missing.Length > 0 ? CSharpTargets.Title(target) + "  (" + missing + ")" : CSharpTargets.Title(target), i);
+            int index = popup.GetItemIndex(i);
+            popup.SetItemChecked(index, target == current);
+            // The current one stays as it is: it shows what Play will try, and why that fails.
+            popup.SetItemDisabled(index, target != current && (missing.Length > 0 || environment.Length > 0));
+            popup.SetItemTooltip(index, missing.Length > 0 ? "Not possible on this computer now: " + missing + "." :
+                target == CSharpTargets.Dotnet ? "The game runs on .NET 10, hosted inside Godot. The fastest build." :
+                target == CSharpTargets.NativeAot ? "The game's C# is compiled to a native library by .NET's own ahead-of-time compiler. No .NET is needed to run it." :
+                "The game's C# is compiled to a native library by IL2X, through " + (CSharpTargets.Compiler(target) == "llvm" ? "LLVM" : "the C compiler " + CSharpTargets.Compiler(target)) + ". No .NET is needed to run it.");
+        }
+        popup.AddSeparator();
+        popup.AddItem("Build", BuildEntry);
+        popup.SetItemTooltip(popup.GetItemIndex(BuildEntry), "Builds the C# for " + CSharpTargets.Title(current) + " now. Play does it by itself.");
+        string il2x = CSharpBuild.Il2xPath();
+        popup.AddItem(il2x.Length > 0 ? "Set the IL2X Path..." : "Set the IL2X Path... (not set)", Il2xPathEntry);
+        popup.SetItemTooltip(popup.GetItemIndex(Il2xPathEntry), il2x.Length > 0 ? "The IL2X compiler: " + il2x : "Where the IL2X compiler (il2x) is on this computer. Kept in the editor's settings, not in the project.");
+    }
+
+    private void MenuChosen(long id)
+    {
+        if (id == BuildEntry)
+        {
+            BuildNow();
+        }
+        else if (id == Il2xPathEntry)
+        {
+            AskIl2xPath();
+        }
+        else if (id >= 0 && id < _menuTargets.Length)
+        {
+            if (ChooseTarget(_menuTargets[(int)id]))
+            {
+                GD.Print("C#: the game is played on ", CSharpTargets.Title(_menuTargets[(int)id]), " from now on. The next Play builds for it.");
+            }
+        }
+    }
+
+    private void AskIl2xPath()
+    {
+        if (_il2xDialog == null)
+        {
+            _il2xDialog = new FileDialog();
+            _il2xDialog.Access = FileDialog.AccessEnum.Filesystem;
+            _il2xDialog.FileMode = FileDialog.FileModeEnum.OpenFile;
+            _il2xDialog.Title = "The IL2X compiler (il2x)";
+            _il2xDialog.FileSelected += SetIl2xPath;
+            EditorInterface.GetBaseControl().AddChild(_il2xDialog);
+        }
+        string current = CSharpBuild.Il2xPath();
+        if (current.Length > 0)
+        {
+            _il2xDialog.CurrentPath = current;
+        }
+        _il2xDialog.PopupCenteredRatio(0.5f);
+    }
+
+    /// <summary>Sets the place of the IL2X compiler on this computer, as the menu does: an editor setting.</summary>
+    [Export]
+    public void SetIl2xPath(string path)
+    {
+        EditorInterface.GetEditorSettings().SetSetting(CSharpBuild.Il2xPathSetting, path);
+        CSharpTargets.LookAgain();
     }
 
     /// <summary>Builds, shows the errors, and has the editor load the new C# code. True when the build succeeded.</summary>
