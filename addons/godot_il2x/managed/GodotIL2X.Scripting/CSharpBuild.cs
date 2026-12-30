@@ -344,7 +344,7 @@ public static class CSharpBuild
             string output = work + "il2x/" + compiler;
             GD.Print("C#: il2x publish ", FileName(project), " (", compiler, "). The first time takes minutes; the editor waits.");
             // --strict: a place IL2X cannot compile is an error here, not an exception when the game runs.
-            if (!Execute(il2xPath, new[] { "publish", project, "--output-type", "library", "--compiler", compiler, "--strict", "-o", output }, "the publish with IL2X"))
+            if (!ExecuteForCode(il2xPath, new[] { "publish", project, "--output-type", "library", "--compiler", compiler, "--strict", "-o", output }, "the publish with IL2X"))
             {
                 return false;
             }
@@ -363,21 +363,7 @@ public static class CSharpBuild
         else
         {
             GD.Print("C#: dotnet publish ", FileName(project), " (.NET AOT). The first time takes a minute; the editor waits.");
-            // On Windows the build asks Visual Studio where its linker is. With Visual Studio 2026
-            // that question prints an error unless the folder of Visual Studio's installer is on
-            // the PATH, and the build then takes the error for the linker's place.
-            string path = OS.GetEnvironment("PATH");
-            string installer = CSharpTargets.VisualStudioInstallerFolder().Replace('/', '\\');
-            bool widened = installer.Length > 0 && path.IndexOf(installer, StringComparison.OrdinalIgnoreCase) < 0;
-            if (widened)
-            {
-                OS.SetEnvironment("PATH", path + ";" + installer);
-            }
-            bool published = Execute("dotnet", new[] { "publish", project, "-c", "Release", "-p:GodotIL2XNativeAot=true", "-nologo", "-v:m", "-clp:NoSummary" }, "the publish with .NET AOT");
-            if (widened)
-            {
-                OS.SetEnvironment("PATH", path);
-            }
+            bool published = ExecuteForCode("dotnet", new[] { "publish", project, "-c", "Release", "-p:GodotIL2XNativeAot=true", "-nologo", "-v:m", "-clp:NoSummary" }, "the publish with .NET AOT");
             if (!published)
             {
                 return false;
@@ -410,6 +396,32 @@ public static class CSharpBuild
         using FileAccess? file = FileAccess.Open(stampFile, FileAccess.ModeFlags.Write);
         file?.StoreString(made);
         return true;
+    }
+
+    /// <summary>Execute for a build that ends in a C compiler or a linker: with the PATH that needs (<see cref="CSharpTargets.BuildPath"/>).</summary>
+    private static bool ExecuteForCode(string program, string[] arguments, string what)
+    {
+        string path = CSharpTargets.BuildPath(out string clang);
+        if (path.Length == 0)
+        {
+            return Execute(program, arguments, what);
+        }
+        // IL2X takes the newest clang of the PATH, and one that is named before that.
+        const string Named = "IL2X_CLANG";
+        bool name = clang.Length > 0 && OS.GetEnvironment(Named).Length == 0;
+        string before = OS.GetEnvironment("PATH");
+        OS.SetEnvironment("PATH", path);
+        if (name)
+        {
+            OS.SetEnvironment(Named, clang);
+        }
+        bool succeeded = Execute(program, arguments, what);
+        OS.SetEnvironment("PATH", before);
+        if (name)
+        {
+            OS.UnsetEnvironment(Named);
+        }
+        return succeeded;
     }
 
     private static string? FindProject()

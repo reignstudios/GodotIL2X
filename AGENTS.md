@@ -28,7 +28,7 @@ Which runtime a game uses is chosen in the editor's menu for Play and in each ex
 - **The editor builds, and loads the build.** Pressing Play builds first, and a plugin written in C# shows the errors. The very first build of a project is a command, because that plugin is C# itself.
 - **An export builds the C# itself**: Godot's own export, from its window or its command line, publishes for the target of the preset and takes the files along. A C# build that fails makes the export fail. `publish.ps1 -Export` goes the same way. (Until step 9 the script added the files after Godot's export.)
 - **IL2X targets used here: C and LLVM only**, with PortableGC: `msvc` (Windows), `gcc` (Linux), `clang` and `llvm` (every system). The Java target, asm.js, NaCl and PNaCl play no part.
-- **Platforms:** Windows x64, Linux x64, macOS ARM64 and macOS x64 are supported. Linux ARM64 and Windows ARM64 are prepared and not tested yet (see "ARM64 on Linux and Windows"); WASM comes after them. Nothing else.
+- **Platforms:** Windows, Linux and macOS, each on x64 and on ARM64, are supported. WASM comes after them. Nothing else.
 - **Each system builds its own files.** Nothing is compiled for another system or processor: the native library, the game library and an export are made on the kind of computer they are for. So there is one native library for each processor and no universal one for macOS: the game libraries of IL2X and .NET AOT are for one processor anyway, and the SDK has the static nethost library for its own processor only.
 - **The commands for a terminal are written once**, in C# (`addons/godot_il2x/tools/godot_il2x.cs`, run by the .NET SDK as a file: `dotnet run --file`). `native/build`, `tools/publish` and `tests/run` exist as `.ps1` and `.sh`, which only start it. New logic goes into the C# file, never into a script.
 
@@ -57,6 +57,7 @@ Steps 1 to 3 gave a rotating box on both runtimes, in the project and exported. 
 - **Step 7 (done): completion.** Nothing of the API left out; the classes of the editor and plugins written in C#; `async`/`await` on Godot's main thread and the rules for other threads; speed and memory (the slow path of properties measured in step 3, no garbage per frame, the long run); doc comments in the editor's help; the README.
 
 - **Step 10 (done): Linux x64, macOS ARM64, macOS x64**, for all runtimes. See "Linux and macOS".
+- **Step 11 (done): Linux ARM64 and Windows ARM64**, for all runtimes. See "ARM64 on Linux and Windows".
 
 Not in these steps: WASM.
 
@@ -182,7 +183,7 @@ Not in these steps: WASM.
 - **The targets** (`managed/GodotIL2X.Scripting/CSharpTargets.cs`): `dotnet`, `nativeaot`, `il2x-msvc` (Windows), `il2x-gcc` (Linux: IL2X does not build with GCC on Windows, and `gcc` on a Mac is Clang), `il2x-clang`, `il2x-llvm`. So Windows and Linux have five and macOS has four. The titles a person reads are there too (`.NET`, `.NET AOT`, `IL2X (MSVC)`, ...). A new target is added there, in `CSharpBuild.Publish` and in the native library.
 - **Two settings name a target**: `runtime` (`dotnet`, `nativeaot`, `il2x`) and `il2x_compiler`. Without the second IL2X gets `msvc` on Windows, `gcc` on Linux, `llvm` on macOS (Clang there makes every call from Godot into C# slow, see "Linux and macOS"; the default is written in three places that belong together: `platform.h`, `CSharpTargets.DefaultIl2xCompiler` and the list `Compilers` of `godot_il2x.cs`). The native library (`godot_il2x.c`) and the C# of the editor (`CSharpBuild`) read them in the same order, the last one wins: `addons/godot_il2x/godot_il2x.cfg` (in git), `.godot/godot_il2x/local.cfg` (the menu writes it, git ignores it), the environment variables `GODOT_IL2X_RUNTIME` and `GODOT_IL2X_COMPILER`.
 - **So a game started from a terminal also runs on what the menu says**, and so does `tests/run.ps1` without `-Runtime`.
-- **The menu** is a `MenuButton` that the build plugin puts in front of the play buttons (`AddControlToContainer(Toolbar)`, then moved before Godot's `EditorRunBar`; if Godot renames that class the button stays at the end of the bar). Its text is the current target. An entry whose tool is missing is disabled and says what is missing: `CSharpTargets.Missing` asks `dotnet --version` and Visual Studio's `vswhere`, looks for the files of its compilers (on Linux and macOS it asks `clang --version` and `gcc --version`, on a Mac only after `xcode-select -p`, because without Apple's tools `clang` opens a window that offers to install them), and keeps the answer for half a minute. "Build", which IL2X is used and where it was found, and "Set the IL2X Path..." for the editor setting `godot_il2x/il2x_compiler_path`.
+- **The menu** is a `MenuButton` that the build plugin puts in front of the play buttons (`AddControlToContainer(Toolbar)`, then moved before Godot's `EditorRunBar`; if Godot renames that class the button stays at the end of the bar). Its text is the current target. An entry whose tool is missing is disabled and says what is missing: `CSharpTargets.Missing` asks `dotnet --version` and Visual Studio's `vswhere`, looks for the files of its compilers (on Linux it asks `gcc --version` and each `clang` of the PATH for its processor and version, see "ARM64 on Linux and Windows"; on a Mac `clang --version`, only after `xcode-select -p`, because without Apple's tools `clang` opens a window that offers to install them), and keeps the answer for half a minute. "Build", which IL2X is used and where it was found, and "Set the IL2X Path..." for the editor setting `godot_il2x/il2x_compiler_path`.
 - **Where IL2X is** (`CSharpIl2x.cs`; the commands for a terminal have the same list in `Shared.Il2x`): the environment variable `IL2X`, then the editor's setting, then a folder `IL2X` next to the project, `~/Dev/IL2X`, and the PATH. There is no other search. The variable, the setting and the window take the program, the folder it is in, or the folder of the IL2X repository. The program is asked once (`il2x help publish`) whether it knows `--output-type`: an IL2X without it is too old. The menu says what is wrong (not found, not built yet, needs an update), the window and a failed build say it with the command to run.
 - **One output per target**: `addons/godot_il2x/bin/game/<target>/` holds `godot_il2x_game.dll` (IL2X) or `godot_il2x_game_aot.dll` (.NET AOT), and `built.txt`, which says what it was made of: a hash of the paths and contents of every source file (also those of the addon), the time of the API file, and for IL2X the place and time of `il2x`. The same text means nothing is compiled; a file changed and changed back is the same text. A library that `publish.ps1` made in a terminal has no `built.txt` and is taken when it is newer than every source file.
 - **The C# project has folders of its own for each kind of build**, because the assemblies differ: `.godot/godot_il2x/bin` and `obj` for .NET, `.godot/godot_il2x/nativeaot/` for .NET AOT, `.godot/godot_il2x/il2x/cs/` for IL2X, which builds with the symbol `IL2X`. The addon's own projects never get those properties (`GodotIL2XGameProperties` in `GodotIL2X.Game.props`), so changing the target compiles no bindings again. Only a build for .NET writes `godot_il2x_game.cfg`.
@@ -197,7 +198,7 @@ Not in these steps: WASM.
 - `dotnet publish <project> -c Release -p:GodotIL2XNativeAot=true` builds the game as a library (`NativeLib=Shared`; .NET's compiler makes a shared library only of a C# library, so the source generator is told that this library is the game and writes `godot_il2x_init` without `Main`). It has to stay free of trim and AOT warnings.
 - `native/src/runtime_nativeaot.c` loads the library and takes `godot_il2x_init`. The runtime inside starts by itself at the first call. No loader, no `hostfxr`, no thread of its own. It cannot be unloaded, so an editor on it needs a restart after a build, as with IL2X.
 - The runtime identifier is the portable one of the SDK (`win-x64`, `linux-x64`), not that of a distribution (`fedora.45-x64`), for which there is no compiler package. The package (`Microsoft.DotNet.ILCompiler`) comes with NuGet's restore.
-- **Visual Studio 2026 and the PATH**: .NET's targets run a batch file to find the linker, and that prints an error into its answer when `vswhere.exe` is not on the PATH. `CSharpBuild` and `publish.ps1` put the folder of Visual Studio's installer on the PATH for that one command.
+- **Visual Studio 2026 and the PATH**: .NET's targets run a batch file to find the linker, and that prints an error into its answer when `vswhere.exe` is not on the PATH. `CSharpBuild` (with `CSharpTargets.BuildPath`) and `publish.ps1` put the folder of Visual Studio's installer on the PATH for that one command.
 
 ## The editor: build and reload
 
@@ -280,9 +281,30 @@ What differs from Windows, all of it in the places named:
 
 ### ARM64 on Linux and Windows
 
-Written without such a computer and never run there. What is there: the entries `linux.arm64` and `windows.arm64` of the `.gdextension` file (the same file names as for x64: each computer builds its own), the build of the native library for the processor of the computer (on Windows with Visual Studio's ARM64 tools, `vcvarsall.bat arm64`), the menu's question for those tools, the ending `.arm64` of an exported game for Linux, and two export presets. The C sources for Windows compile for ARM64 without a warning (with Clang on an x64 PC; not linked, not run).
+Tested on 2026-12-29 on a Linux PC (Debian 12, 12 cores, Mali-G720) and a Windows 11 PC (Snapdragon 8cx Gen 3): every test, on every runtime, in the project and exported (release and debug). Structs and vectors through function pointers needed nothing on Windows ARM64 either, and no test was loosened.
 
-What to look at first there: whether Godot, `dotnet` and `il2x` are all ARM64 programs (an x64 Godot runs on Windows ARM64 too, but the library for it would be x64), and the numbers of the area `math`.
+- **The same file names as for x64**: the entries `linux.arm64` and `windows.arm64` of the `.gdextension` file name the same files, because each computer builds its own. An exported game for Linux ends in `.arm64`. On Windows the native library is built with `vcvarsall.bat arm64`.
+- **Godot, `dotnet` and `il2x` all have to be ARM64 programs.** An x64 Godot runs on Windows ARM64 too, but the library for it would be x64.
+- **The first `clang` of the PATH may be for another processor.** The tools of the Linux board put a clang in front that makes x64 code. .NET AOT takes the first clang of the PATH and IL2X the newest, and neither asks for its processor. So `CSharpTargets.FindClang` (and `Shared.ClangEnvironment` of the commands) looks for the newest one that makes code for this processor; when a build would not find that one by itself, the build gets its folder in front of the PATH, and `IL2X_CLANG`. IL2X (LLVM) needs clang 15; the menu says so when the PATH has only an older one.
+- **A newer .NET SDK**: `global.json` takes a newer major version when there is no .NET 10 SDK (`rollForward: major`), and the nethost library of a newer SDK is taken when there is none of .NET 10. The game still runs on the .NET 10 runtime, which has to be installed.
+- **Godot 4.8 crashes on Wayland when a script opens a menu** (`MenuButton.show_popup()` without a click), also in an empty project. A click is fine, and so is X11, which is Godot's default on Linux. A test that opens a menu in a real window needs X11 (`XAUTHORITY`).
+
+What a call costs there (ns, as in the table above; the engine's own method costs 41 and 26, and its property 55 and 43):
+
+  | | .NET | .NET AOT | IL2X gcc / msvc | IL2X clang | IL2X llvm |
+  |---|---|---|---|---|---|
+  | **Linux ARM64:** C# method called from GDScript | 83 | 59 | 110 | 106 | 88 |
+  | C# property read from GDScript | 143 | 79 | 150 | 136 | 110 |
+  | `IsInsideTree()` | 30 | 11 | 13 | 12 | 11 |
+  | `GetTransform()` | 39 | 17 | 22 | 23 | 17 |
+  | `GetMeta("m")` | 401 | 118 | 285 | 316 | 282 |
+  | **Windows ARM64:** C# method called from GDScript | 80 | 43 | 221 | 100 | 82 |
+  | C# property read from GDScript | 175 | 68 | 262 | 138 | 112 |
+  | `IsInsideTree()` | 26 | 10 | 11 | 11 | 10 |
+  | `GetTransform()` | 38 | 15 | 16 | 16 | 16 |
+  | `GetMeta("m")` | 349 | 110 | 415 | 245 | 221 |
+
+Why IL2X with MSVC takes twice as long as with Clang for a call from Godot into C# on Windows ARM64 is not known. It is not `setjmp`, which takes 7 ns with both.
 
 ## IL2X stays general
 

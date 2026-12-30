@@ -168,6 +168,8 @@ public static class CSharpTargets
         bool visualStudioClang = false;
         bool clang = false;
         bool gcc = false;
+        int clangVersion = 0;
+        bool otherClang = false;
         if (windows)
         {
             string[] installations = VisualStudioFolders();
@@ -185,8 +187,17 @@ public static class CSharpTargets
         {
             // A Mac without Apple's command line tools has a "clang" that only opens a window
             // which offers to install them: so ask first whether they are there.
-            clang = (OS.GetName() != "macOS" || Runs("xcode-select", "-p")) && Runs("clang", "--version");
-            gcc = Runs("gcc", "--version");
+            if (OS.GetName() == "macOS")
+            {
+                clang = Runs("xcode-select", "-p") && Runs("clang", "--version");
+            }
+            else
+            {
+                string found = FindClang(out clangVersion, out _);
+                clang = found.Length > 0;
+                otherClang = !clang && clangVersion > 0;
+                gcc = Runs("gcc", "--version");
+            }
         }
 
         string il2xMissing = il2x.Check() ? "" : il2x.Problem;
@@ -232,7 +243,11 @@ public static class CSharpTargets
                 }
                 else if (!windows && (compiler == "clang" || compiler == "llvm") && !clang)
                 {
-                    reason = "clang was not found";
+                    reason = otherClang ? "the clang on the PATH is not for this processor" : "clang was not found";
+                }
+                else if (compiler == "llvm" && clangVersion > 0 && clangVersion < OldestLlvm)
+                {
+                    reason = "it needs clang " + OldestLlvm + " or newer on the PATH, which has " + clangVersion;
                 }
                 else if (compiler == "gcc" && !gcc)
                 {
@@ -285,6 +300,100 @@ public static class CSharpTargets
                 return;
             }
         }
+    }
+
+    // What the LLVM IR of IL2X needs.
+    private const int OldestLlvm = 15;
+
+    // The answer of FindClang, for the PATH it was given for.
+    private static string? s_clangPath;
+    private static string s_clang = "";
+    private static int s_clangVersion;
+    private static bool s_clangIsFirst;
+
+    /// <summary>
+    /// The folder of the <c>clang</c> a build on Linux is to use, or empty when the PATH has
+    /// none for this processor: the newest one that makes code for it. A PATH can have a clang
+    /// that is made for another processor, in front of the usual one (the tools of some ARM64
+    /// boards do that), and the builds take it without asking. <paramref name="version"/> is
+    /// its major version, or that of a clang for another processor when there is no other;
+    /// <paramref name="first"/> says that a build finds it by itself.
+    /// </summary>
+    private static string FindClang(out int version, out bool first)
+    {
+        string path = OS.GetEnvironment("PATH");
+        if (path != s_clangPath)
+        {
+            s_clangPath = path;
+            s_clang = "";
+            s_clangVersion = 0;
+            s_clangIsFirst = true;
+            string[] own = OS.HasFeature("arm64") ? new[] { "aarch64", "arm64" } : new[] { "x86_64", "amd64" };
+            string[] folders = path.Split(':');
+            int seen = 0;
+            for (int i = 0; i < folders.Length; i++)
+            {
+                string file = folders[i].TrimEnd('/') + "/clang";
+                if (folders[i].Length == 0 || !FileAccess.FileExists(file))
+                {
+                    continue;
+                }
+                using var output = new Godot.Collections.Array();
+                if (OS.Execute(file, new[] { "-dumpmachine" }, output) != 0 || OS.Execute(file, new[] { "-dumpversion" }, output) != 0 || output.Count < 2)
+                {
+                    continue;
+                }
+                string machine = output[0].AsString();
+                int.TryParse(output[1].AsString().Trim().Split('.')[0], out int major);
+                seen++;
+                if (machine.StartsWith(own[0], StringComparison.Ordinal) || machine.StartsWith(own[1], StringComparison.Ordinal))
+                {
+                    if (s_clang.Length == 0 || major > s_clangVersion)
+                    {
+                        s_clang = folders[i].TrimEnd('/');
+                        s_clangVersion = major;
+                        s_clangIsFirst = seen == 1;
+                    }
+                }
+                else if (s_clang.Length == 0)
+                {
+                    s_clangVersion = major;
+                }
+            }
+        }
+        version = s_clangVersion;
+        first = s_clangIsFirst;
+        return s_clang;
+    }
+
+    /// <summary>
+    /// The PATH for a build with a C compiler, where it has to be another one than this process
+    /// has; else empty. On Linux see <see cref="FindClang"/>. On Windows .NET's own compiler
+    /// asks Visual Studio where its linker is, and with Visual Studio 2026 that question prints
+    /// an error unless the folder of Visual Studio's installer is on the PATH; the build then
+    /// takes the error for the linker's place.
+    /// </summary>
+    public static string BuildPath(out string clang)
+    {
+        clang = "";
+        string path = OS.GetEnvironment("PATH");
+        string system = OS.GetName();
+        if (system == "Windows")
+        {
+            string installer = VisualStudioInstallerFolder().Replace('/', '\\');
+            return installer.Length > 0 && path.IndexOf(installer, StringComparison.OrdinalIgnoreCase) < 0 ? path + ";" + installer : "";
+        }
+        if (system != "Linux")
+        {
+            return "";
+        }
+        string folder = FindClang(out _, out bool first);
+        if (folder.Length == 0 || first)
+        {
+            return "";
+        }
+        clang = folder + "/clang";
+        return folder + ":" + path;
     }
 
     /// <summary>Whether one of the versions in a folder of Visual C++ compiles for the processor of this editor.</summary>

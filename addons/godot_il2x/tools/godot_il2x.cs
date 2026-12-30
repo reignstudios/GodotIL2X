@@ -260,6 +260,35 @@ static class Shared
         }
     }
 
+    /// <summary>
+    /// What a build with a C compiler needs in its environment on Linux when the first clang of
+    /// the PATH is not the newest one for this processor (see CSharpTargets.FindClang).
+    /// </summary>
+    public static Dictionary<string, string?> ClangEnvironment()
+    {
+        var environment = new Dictionary<string, string?>();
+        if (Windows || Mac)
+        {
+            return environment;
+        }
+        string Ask(string clang, string question)
+        {
+            using Process ask = Start(clang, [question], null, null, true, false);
+            string answer = ask.StandardOutput.ReadToEnd().Trim();
+            ask.WaitForExit();
+            return answer;
+        }
+        string own = Arm64 ? "aarch64" : "x86_64";
+        string[] all = (Env("PATH") ?? "").Split(':').Where(f => f.Length > 0).Select(f => Path.Combine(f, "clang")).Where(File.Exists).ToArray();
+        string? best = all.Where(c => Ask(c, "-dumpmachine").StartsWith(own)).MaxBy(c => int.TryParse(Ask(c, "-dumpversion").Split('.')[0], out int major) ? major : 0);
+        if (best != null && best != all[0])
+        {
+            environment["PATH"] = Path.GetDirectoryName(best) + ":" + Env("PATH");
+            environment["IL2X_CLANG"] = Env("IL2X_CLANG") ?? best;
+        }
+        return environment;
+    }
+
     /// <summary>The folder of Visual Studio's tool vswhere, or null.</summary>
     public static string? VisualStudioInstaller()
     {
@@ -359,7 +388,7 @@ static class Native
                 foreach (string version in Directory.GetDirectories(pack))
                 {
                     string folder = Path.Combine(version, "runtimes", name[Pack.Length..], "native");
-                    if (Version.TryParse(Path.GetFileName(version).Split('-')[0], out Version? number) && number.Major == 10 && File.Exists(Path.Combine(folder, library)))
+                    if (Version.TryParse(Path.GetFileName(version).Split('-')[0], out Version? number) && number.Major >= 10 && File.Exists(Path.Combine(folder, library)))
                     {
                         found.Add((number, folder));
                     }
@@ -367,7 +396,7 @@ static class Native
             }
             if (found.Count > 0)
             {
-                (Version best, string place) = found.MaxBy(f => f.Version);
+                (Version best, string place) = found.OrderBy(f => f.Version.Major).ThenByDescending(f => f.Version).First();
                 Console.WriteLine($"nethost {best} in {place}");
                 return place;
             }
@@ -493,7 +522,7 @@ static class Publish
         {
             string output = Path.Combine(workDir, "il2x", compiler);
             // --strict: a place IL2X cannot compile is an error here, not an exception when the game runs.
-            Command(il2x!, ["publish", project, "--output-type", "library", "--compiler", compiler, "--strict", "-o", output, .. il2xOptions]);
+            Command(il2x!, ["publish", project, "--output-type", "library", "--compiler", compiler, "--strict", "-o", output, .. il2xOptions], Shared.ClangEnvironment());
             string binaries = compiler == "llvm" ? Path.Combine(output, "llvm", "bin") : Path.Combine(output, "c", "bin", compiler);
             SetGameLibrary(binaries, name, "il2x-" + compiler, "godot_il2x_game");
         }
@@ -502,7 +531,7 @@ static class Publish
             // The build asks Visual Studio where its linker is. With Visual Studio 2026 that question
             // prints an error unless the folder of Visual Studio's installer is on the PATH, and the
             // build then takes the error for the linker's place.
-            var environment = new Dictionary<string, string?>();
+            var environment = Shared.ClangEnvironment();
             if (Shared.VisualStudioInstaller() is string installer)
             {
                 environment["PATH"] = Shared.Env("PATH") + Path.PathSeparator + installer;

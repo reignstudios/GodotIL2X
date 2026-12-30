@@ -10,14 +10,14 @@ The same C# runs on three runtimes, and you choose one in a menu of the editor:
 - **.NET AOT**, .NET's own ahead-of-time compiler (Native AOT). It turns the C# into a native library that brings its small runtime with it. No .NET has to be installed on the PC that runs the game, and an exported game is four files.
 - **IL2X**, a compiler that turns the C# into C or LLVM IR and that into a native library. Nothing of .NET is loaded, and an exported game is four files.
 
-This repository is the extension (`addons/godot_il2x/`) and a test project around it: a box car to drive and the test scenes. It runs on **Windows x64, Linux x64, and macOS** on Apple silicon and on Intel. Windows and Linux on ARM64 are prepared and not tested yet.
+This repository is the extension (`addons/godot_il2x/`) and a test project around it: a box car to drive and the test scenes. It runs on **Windows and Linux**, on x64 and on ARM64, **and on macOS**, on Apple silicon and on Intel.
 
 ## What you need
 
 On every system:
 
 - **Godot 4.8**, the standard build. Below, `<godot>` is the path of its program: on Windows the console executable (`Godot_v4.8-stable_win64_console.exe`), on Linux `Godot_v4.8-stable_linux.x86_64`, on macOS `/Applications/Godot.app/Contents/MacOS/Godot`.
-- **The .NET 10 SDK.** It builds the C# on every runtime.
+- **The .NET 10 SDK.** It builds the C# on every runtime. A newer SDK works too, with the .NET 10 runtime installed next to it.
 - **For the runtime IL2X:** the IL2X compiler, built on that system: `dotnet build IL2X.CLI -c Release` in the folder of IL2X.
   **It is found by itself** when that folder is named `IL2X` and is next to your project, or is `~/Dev/IL2X` in your home folder. Otherwise choose "Set the IL2X Path..." in the GodotIL2X menu of the editor and pick the folder of IL2X, or the program in it: `IL2X.CLI/bin/Release/net10.0/il2x.exe` (`il2x`, without an ending, on Linux and macOS).
   Below, `<il2x>` is that folder or program; `-IL2X <il2x>` can be left out when it is found by itself.
@@ -27,8 +27,8 @@ And a C compiler. It builds the small native library once, .NET AOT links with i
 
 | | What to install | Compilers of IL2X |
 | --- | --- | --- |
-| Windows x64 | Visual Studio with the workload "Desktop development with C++"; for `clang` and `llvm` also its component "C++ Clang tools for Windows" | `msvc` (the default), `clang`, `llvm` |
-| Linux x64 | GCC with its C++ library, or Clang (both for all entries of the menu) | `gcc` (the default), `clang`, `llvm` |
+| Windows | Visual Studio with the workload "Desktop development with C++" (on ARM64 with its ARM64 build tools); for `clang` and `llvm` also its component "C++ Clang tools for Windows" | `msvc` (the default), `clang`, `llvm` |
+| Linux | GCC with its C++ library, or Clang (both for all entries of the menu; `llvm` needs Clang 15 or newer on the PATH) | `gcc` (the default), `clang`, `llvm` |
 | macOS | Apple's command line tools (`xcode-select --install`) or Xcode | `llvm` (the default), `clang` |
 
 **The commands below are written for Windows** and run in PowerShell, from the folder of your project. On Linux and macOS each script has the same name with `.sh` and takes the same options: `addons/godot_il2x/native/build.sh -Godot <godot>`. If Windows does not let a script run, start it as `powershell -ExecutionPolicy Bypass -File <script> <arguments>`. (The scripts only start `addons/godot_il2x/tools/godot_il2x.cs`, a C# file that the .NET SDK runs; `-Help` lists the options.)
@@ -401,7 +401,8 @@ Code written for Godot's C# mostly reads the same here: the classes, methods, pr
 
 ## Known limits
 
-- **Windows x64, Linux x64, macOS (Apple silicon and Intel).** Windows and Linux on ARM64 are prepared and not tested yet: Godot, the .NET SDK and (on Windows) the C++ tools of Visual Studio all have to be the ones for ARM64. The web is planned.
+- **Windows and Linux (x64 and ARM64), macOS (Apple silicon and Intel).** On an ARM64 computer Godot, the .NET SDK and the C++ tools all have to be the ones for ARM64. The web is planned.
+- **A game is built on the kind of computer it is for**: an ARM64 game for Windows on a Windows ARM64 PC, and so on.
 - **An exported game for macOS is for one processor**: a game for both kinds of Mac is two exports, each made on such a Mac.
 - **On macOS a call from GDScript to C# costs far more with IL2X (Clang)** than with the other entries: about 0.45 microseconds on Apple silicon and 1.75 on an Intel Mac, where IL2X (LLVM) takes 0.02 and 0.08. So IL2X (LLVM) is the default there. The cause is known and is to be solved in IL2X.
 - **Two changes need a restart of the editor**: another base class for a class that exists, and `[Tool]` added or removed. Everything else is loaded after a build.
