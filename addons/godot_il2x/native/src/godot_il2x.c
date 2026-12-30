@@ -137,6 +137,7 @@ bool gdil2x_mark_get(const char *p_name, char *r_value, size_t p_capacity) {
 
 static const gdil2x_runtime *const s_runtimes[] = {
 	&gdil2x_runtime_dotnet,
+	&gdil2x_runtime_dotnet_self_contained,
 	&gdil2x_runtime_il2x,
 	&gdil2x_runtime_nativeaot,
 };
@@ -253,7 +254,7 @@ static const gdil2x_runtime *choose_game_runtime(void) {
 		if (gdil2x_platform_resolve_path(s_library_dir, GDIL2X_NATIVEAOT_GAME_LIBRARY, path, GDIL2X_PATH_MAX) && gdil2x_platform_file_exists(path)) {
 			return &gdil2x_runtime_nativeaot;
 		}
-		gdil2x_error("GodotIL2X: no runtime is chosen. Set \"runtime = dotnet\", \"runtime = nativeaot\" or \"runtime = il2x\" in godot_il2x.cfg (in a project: addons/godot_il2x/godot_il2x.cfg; in an exported game: next to the executable).");
+		gdil2x_error("GodotIL2X: no runtime is chosen. Set \"runtime = dotnet\", \"runtime = dotnet-selfcontained\", \"runtime = nativeaot\" or \"runtime = il2x\" in godot_il2x.cfg (in a project: addons/godot_il2x/godot_il2x.cfg; in an exported game: next to the executable).");
 		return NULL;
 	}
 	return find_runtime(name);
@@ -389,7 +390,8 @@ GDIL2X_EXPORT GDExtensionBool godot_il2x_entry(GDExtensionInterfaceGetProcAddres
 		return true;
 	}
 	s_godot_get_proc_address = p_get_proc_address;
-	s_runtime_name = runtime->name;
+	/* The .NET that comes with a game is .NET to the C# code (CSharpRuntime.Name). */
+	s_runtime_name = runtime == &gdil2x_runtime_dotnet_self_contained ? gdil2x_runtime_dotnet.name : runtime->name;
 	if (!entry(get_proc_address, p_library, r_initialization)) {
 		gdil2x_error("GodotIL2X: the C# method godot_il2x_init reported a failure.");
 		set_empty_initialization(r_initialization);

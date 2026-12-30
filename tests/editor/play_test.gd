@@ -5,7 +5,7 @@ extends SceneTree
 ## tests/editor/, and plays the scene again and again, as the Play button does: Godot asks the
 ## build plugin to build, and starts the game as a program of its own. The game says in a
 ## file under user:// which build it is and what it runs on (the target: the runtime, and
-## for IL2X the compiler).
+## for IL2X the compiler; and the version of the .NET that runs it).
 ##
 ## What is played, all in one session of the editor:
 ##   - the new script, then again with nothing changed, then with the script changed;
@@ -13,7 +13,8 @@ extends SceneTree
 ##   - after the source of the addon's loader changed (the editor runs the loader);
 ##   - after everything a build writes was removed;
 ##   - on every target of the GodotIL2X menu, chosen as the menu does, and on every one again
-##     (nothing is compiled the second time).
+##     (nothing is compiled the second time);
+##   - with the C# made for the other .NET version, chosen in the menu, and for the first again.
 ## Every one of these writes files that a running editor or game uses. They run copies
 ## (addons/godot_il2x/native/src/run_copy.c), so each build succeeds.
 ##
@@ -37,6 +38,8 @@ const LOCAL_SETTINGS := "res://.godot/godot_il2x/local.cfg"
 const RUN_FOLDER := "res://.godot/godot_il2x/run"
 ## The game is told through this variable under which name it writes its file.
 const NAME_VARIABLE := "GODOT_IL2X_PLAY_TEST"
+const VERSION_VARIABLE := "GODOT_IL2X_DOTNET"
+const VERSIONS := ["10", "11"]
 const RUNTIME_VARIABLE := "GODOT_IL2X_RUNTIME"
 const COMPILER_VARIABLE := "GODOT_IL2X_COMPILER"
 const IL2X_PATH_SETTING := "godot_il2x/il2x_compiler_path"
@@ -60,7 +63,9 @@ public partial class PlayTestProbe : Node
         // The native library notes what this process runs as "<process id>|<target>".
         string mark = OS.GetEnvironment("GODOT_IL2X_TARGET");
         string target = mark.StartsWith(OS.GetProcessId() + "|") ? mark.Substring(mark.IndexOf('|') + 1) : "?";
-        file.StoreString("TOKEN " + (target.StartsWith(CSharpRuntime.Name) ? target : CSharpRuntime.Name + "?"));
+        // The version of the .NET that runs, whatever the C# was made for. (IL2X has its own library.)
+        string version = CSharpRuntime.Name == "il2x" ? "" : " " + System.Environment.Version.Major;
+        file.StoreString("TOKEN " + (target.StartsWith(CSharpRuntime.Name) ? target : CSharpRuntime.Name + "?") + version);
     }
 }
 """
@@ -77,13 +82,15 @@ script = ExtResource("1")
 const WAIT_MSEC := 120000
 
 ## The targets of the menu on this system, with their titles.
-var TARGETS := ["dotnet", "nativeaot", "il2x-clang", "il2x-llvm"]
-var TITLES := [".NET", ".NET AOT", "IL2X (Clang)", "IL2X (LLVM)"]
+var TARGETS := ["dotnet", "dotnet-selfcontained", "nativeaot", "il2x-clang", "il2x-llvm"]
+var TITLES := [".NET", ".NET Self-Contained", ".NET AOT", "IL2X (Clang)", "IL2X (LLVM)"]
 var _passed := 0
 var _failed := 0
 var _target := ""
 var _runtime_before := ""
 var _compiler_before := ""
+var _version_before := ""
+var _project_before := PackedByteArray()
 var _local_before := ""
 var _il2x_path_before: Variant
 var _il2x_variable_before := OS.get_environment(IL2X_VARIABLE)
@@ -94,11 +101,11 @@ var _outside_game := -1
 
 func _initialize() -> void:
 	if OS.get_name() == "Windows":
-		TARGETS.insert(2, "il2x-msvc")
-		TITLES.insert(2, "IL2X (MSVC)")
+		TARGETS.insert(3, "il2x-msvc")
+		TITLES.insert(3, "IL2X (MSVC)")
 	elif OS.get_name() == "Linux":
-		TARGETS.insert(2, "il2x-gcc")
-		TITLES.insert(2, "IL2X (GCC)")
+		TARGETS.insert(3, "il2x-gcc")
+		TITLES.insert(3, "IL2X (GCC)")
 	_run()
 
 
@@ -109,6 +116,8 @@ func _run() -> void:
 		return
 	_runtime_before = OS.get_environment(RUNTIME_VARIABLE)
 	_compiler_before = OS.get_environment(COMPILER_VARIABLE)
+	_version_before = OS.get_environment(VERSION_VARIABLE)
+	_project_before = FileAccess.get_file_as_bytes(_project())
 	_local_before = FileAccess.get_file_as_string(LOCAL_SETTINGS) if FileAccess.file_exists(LOCAL_SETTINGS) else ""
 	_il2x_path_before = EditorInterface.get_editor_settings().get_setting(IL2X_PATH_SETTING)
 	_target = _plugin().call("game_target")
@@ -132,45 +141,45 @@ func _run() -> void:
 	# A new script, played for the first time.
 	_write(SCENE, SCENE_TEXT)
 	_write(SOURCE, SOURCE_TEXT.replace("TOKEN", "one"))
-	var what := await _play("one " + _target)
+	var what := await _play("one " + _runs(_target))
 	_check("new_script.play_builds_and_runs", what.is_empty(), what)
 
 	# (a) Nothing changed: Play writes none of the files a program runs.
 	var times := _file_times()
-	what = await _play("one " + _target)
+	what = await _play("one " + _runs(_target))
 	_check("nothing_changed.play_runs", what.is_empty(), what)
 	_check("nothing_changed.nothing_is_written", _file_times() == times, "%s, before %s" % [_file_times(), times])
 
 	# (b) The script changed.
 	_write(SOURCE, SOURCE_TEXT.replace("TOKEN", "two"))
-	what = await _play("two " + _target)
+	what = await _play("two " + _runs(_target))
 	_check("changed_script.play_runs_the_new_code", what.is_empty(), what)
 
 	# (f) Games that still run: the one Play started, and one started outside the editor.
 	OS.set_environment(NAME_VARIABLE, "outside")
 	_remove(_game_file("outside"))
 	_outside_game = OS.create_process(OS.get_executable_path(), ["--headless", "--path", ProjectSettings.globalize_path("res://"), SCENE])
-	what = await _wait_for_game("outside", "two " + _target)
+	what = await _wait_for_game("outside", "two " + _runs(_target))
 	_check("running_games.a_game_outside_the_editor_runs", what.is_empty(), what)
 	_write(SOURCE, SOURCE_TEXT.replace("TOKEN", "three"))
 	var built: bool = _plugin().call("build_now")
 	_check("running_games.build_succeeds", built, "\n".join(_plugin().call("error_lines")))
 	_check("running_games.games_go_on", EditorInterface.is_playing_scene() and OS.is_process_running(_outside_game))
-	what = await _play("three " + _target)
+	what = await _play("three " + _runs(_target))
 	_check("running_games.play_runs_the_new_code", what.is_empty(), what)
-	_check("running_games.the_game_outside_goes_on", OS.is_process_running(_outside_game) and FileAccess.get_file_as_string(_game_file("outside")) == "two " + _target)
+	_check("running_games.the_game_outside_goes_on", OS.is_process_running(_outside_game) and FileAccess.get_file_as_string(_game_file("outside")) == "two " + _runs(_target))
 	OS.kill(_outside_game)
 	_outside_game = -1
 
 	# (c) The loader's own source changed. The editor runs the loader, and goes on running the
 	# one it started with; the build writes the new one, and a game takes it.
 	_write(LOADER_SOURCE, _loader_source_before + LOADER_SOURCE_MARK)
-	what = await _play("three " + _target)
+	what = await _play("three " + _runs(_target))
 	_check("changed_loader.play_builds_and_runs", what.is_empty(), what)
 	_check("changed_loader.editor_says_that_it_runs_another_loader", _plugin().call("loader_changed"))
 	_check("changed_loader.a_game_on_dotnet_runs_a_copy_of_the_new_one", _target != "dotnet" or _copies_of_the_loader() >= 2, "%d copies" % _copies_of_the_loader())
 	_write(LOADER_SOURCE, _loader_source_before)
-	what = await _play("three " + _target)
+	what = await _play("three " + _runs(_target))
 	_check("changed_loader.back.play_builds_and_runs", what.is_empty(), what)
 	_check("changed_loader.back.the_same_source_is_the_same_loader", not _plugin().call("loader_changed"))
 
@@ -178,7 +187,7 @@ func _run() -> void:
 	await _stop()
 	what = _clean()
 	_check("clean.nothing_is_held_by_the_editor", what.is_empty(), what)
-	what = await _play("three " + _target)
+	what = await _play("three " + _runs(_target))
 	_check("clean.play_builds_everything_and_runs", what.is_empty(), what)
 	_check("clean.the_loader_is_built_the_same_again", FileAccess.file_exists(LOADER) and not _plugin().call("loader_changed"))
 
@@ -209,6 +218,10 @@ func _test_menu() -> void:
 		and _plugin().call("menu_lines")[0].contains(RUNTIME_VARIABLE))
 	OS.unset_environment(RUNTIME_VARIABLE)
 	OS.unset_environment(COMPILER_VARIABLE)
+	OS.set_environment(VERSION_VARIABLE, "11")
+	_check("versions.environment_wins", not _plugin().call("choose_dotnet_version", "10") and _plugin().call("dotnet_version") == "11"
+		and "\n".join(_plugin().call("menu_lines")).contains("Set by " + VERSION_VARIABLE))
+	OS.unset_environment(VERSION_VARIABLE)
 
 	var titles := PackedStringArray()
 	for line: String in _plugin().call("target_lines"):
@@ -225,23 +238,25 @@ func _test_menu() -> void:
 	_plugin().call("set_il2x_path", "Z:/no/such/il2x.exe")
 	_plugin().call("choose_target", "dotnet")
 	var lines := "\n".join(_plugin().call("menu_lines"))
-	_check("menu.says_what_is_missing", lines.contains("(x) .NET\n( ) .NET AOT\n( ) %s  (IL2X was not found at the path that is set) [disabled]" % TITLES[2]), lines)
+	_check("menu.says_what_is_missing", lines.contains("(x) .NET\n( ) .NET Self-Contained\n( ) .NET AOT\n( ) %s  (IL2X was not found at the path that is set) [disabled]" % TITLES[3]), lines)
 	_plugin().call("set_il2x_path", _il2x_path_before)
 	_restore_il2x_variable()
 
 	_write(SOURCE, SOURCE_TEXT.replace("TOKEN", "four"))
 	for i in TARGETS.size():
 		_check("menu.%s.can_be_chosen" % TARGETS[i], _plugin().call("choose_target", TARGETS[i])
-			and _plugin().call("menu_button_text") == "GodotIL2X: " + TITLES[i]
+			and _plugin().call("menu_button_text") == "GodotIL2X: " + TITLES[i] + ("" if TARGETS[i].begins_with("il2x") else " (%s)" % _plugin().call("dotnet_version"))
 			and "\n".join(_plugin().call("menu_lines")).contains("(x) " + TITLES[i]))
-		var what := await _play("four " + TARGETS[i])
+		var what := await _play("four " + _runs(TARGETS[i]))
 		_check("menu.%s.play_builds_and_runs" % TARGETS[i], what.is_empty(), what)
 	var times := _library_times()
 	for i in TARGETS.size():
 		_plugin().call("choose_target", TARGETS[i])
-		var what := await _play("four " + TARGETS[i])
+		var what := await _play("four " + _runs(TARGETS[i]))
 		_check("menu.again.%s.play_runs" % TARGETS[i], what.is_empty(), what)
 	_check("menu.again.nothing_is_compiled", _library_times() == times, "%s, before %s" % [_library_times(), times])
+
+	await _test_versions()
 
 	# A build that fails for a native target starts no game, and the editor's own list has the error.
 	_write(SOURCE, SOURCE_TEXT.replace("TOKEN", "five").replace("string name =", "strin name ="))
@@ -249,6 +264,41 @@ func _test_menu() -> void:
 	_check("menu.an_error_starts_no_game", not EditorInterface.is_playing_scene()
 		and "\n".join(_plugin().call("error_lines")).contains("PlayTestProbe.cs("), "\n".join(_plugin().call("error_lines")))
 	_restore_choice()
+
+
+## The .NET version: the project is made for the other one, played on each kind of .NET and on
+## IL2X, and made for the first one again. The choice is in the project file.
+func _test_versions() -> void:
+	var first: String = _plugin().call("dotnet_version")
+	var other: String = VERSIONS[1] if first == VERSIONS[0] else VERSIONS[0]
+	var lines := "\n".join(_plugin().call("menu_lines"))
+	_check("versions.the_menu_lists_them", lines.contains(".NET Version: %s\n" % first) and lines.contains("(x) .NET %s\n" % first) and lines.contains("( ) .NET %s\n" % other), lines)
+	_check("versions.refuses_one_that_is_not_offered", not _plugin().call("choose_dotnet_version", "8") and _plugin().call("dotnet_version") == first)
+	_check("versions.the_other_can_be_chosen", _plugin().call("choose_dotnet_version", other) and _plugin().call("dotnet_version") == other
+		and FileAccess.get_file_as_string(_project()).contains("<TargetFramework>net%s.0</TargetFramework>" % other))
+	for target: String in ["dotnet", "dotnet-selfcontained", "nativeaot", TARGETS.back()]:
+		_plugin().call("choose_target", target)
+		var what := await _play("four " + _runs(target))
+		_check("versions.other.%s.play_builds_and_runs" % target, what.is_empty(), what)
+	_check("versions.the_first_again", _plugin().call("choose_dotnet_version", first) and FileAccess.get_file_as_bytes(_project()) == _project_before)
+	_plugin().call("choose_target", "dotnet-selfcontained")
+	var time := _library_times()
+	var what := await _play("four " + _runs("dotnet-selfcontained"))
+	_check("versions.the_first_again.play_runs", what.is_empty(), what)
+	_check("versions.the_first_again.is_still_built", _library_times() == time, "%s, before %s" % [_library_times(), time])
+
+
+## The C# project of the game.
+func _project() -> String:
+	for file in DirAccess.get_files_at("res://"):
+		if file.ends_with(".csproj"):
+			return "res://" + file
+	return ""
+
+
+## What a game on a target says of itself: the target, and the .NET version for the kinds of .NET.
+func _runs(target: String) -> String:
+	return target if target.begins_with("il2x") else "%s %s" % [target, _plugin().call("dotnet_version")]
 
 
 ## Where IL2X is: what may be picked, what is said about a wrong pick, and the order of the places.
@@ -314,7 +364,7 @@ func _restore_choice() -> void:
 		_remove(LOCAL_SETTINGS)
 	else:
 		_write(LOCAL_SETTINGS, _local_before)
-	for pair: Array in [[RUNTIME_VARIABLE, _runtime_before], [COMPILER_VARIABLE, _compiler_before]]:
+	for pair: Array in [[RUNTIME_VARIABLE, _runtime_before], [COMPILER_VARIABLE, _compiler_before], [VERSION_VARIABLE, _version_before]]:
 		if pair[1].is_empty():
 			OS.unset_environment(pair[0])
 		else:
@@ -322,6 +372,9 @@ func _restore_choice() -> void:
 
 
 func _library(target: String) -> String:
+	if target == "dotnet-selfcontained":
+		var version: String = _plugin().call("dotnet_version") if _plugin() != null else VERSIONS[0]
+		return "%s/%s/%s/dotnet/%s.dll" % [GAME_LIBRARIES, target, version, _project().get_file().get_basename()]
 	var name := "godot_il2x_game_aot" if target == "nativeaot" else "godot_il2x_game"
 	match OS.get_name():
 		"Windows":
@@ -347,6 +400,8 @@ func _end() -> void:
 		EditorInterface.stop_playing_scene()
 	OS.set_environment(NAME_VARIABLE, "")
 	_restore_choice()
+	if not _project_before.is_empty() and FileAccess.get_file_as_bytes(_project()) != _project_before:
+		FileAccess.open(_project(), FileAccess.WRITE).store_buffer(_project_before)
 	ProjectSettings.set_setting(RUN_ARGUMENTS, _arguments_before)
 	if not _loader_source_before.is_empty() and FileAccess.get_file_as_string(LOADER_SOURCE) != _loader_source_before:
 		_write(LOADER_SOURCE, _loader_source_before)
@@ -468,7 +523,7 @@ func _clean() -> String:
 	var folders := ["res://.godot/godot_il2x/obj", "res://.godot/godot_il2x/bin", "res://addons/godot_il2x/managed/GodotIL2X.Loader/obj/Release"]
 	var files := [LOADER, LOADER_CONFIG, GAME_SETTINGS]
 	if _target != "dotnet":
-		folders.append_array(["res://.godot/godot_il2x/il2x", "res://.godot/godot_il2x/nativeaot", GAME_LIBRARIES])
+		folders.append_array(["res://.godot/godot_il2x/il2x", "res://.godot/godot_il2x/nativeaot", "res://.godot/godot_il2x/selfcontained", GAME_LIBRARIES])
 	for folder: String in folders:
 		_remove_folder(folder, left)
 	for file: String in files:

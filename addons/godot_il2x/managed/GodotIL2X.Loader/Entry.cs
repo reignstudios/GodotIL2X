@@ -355,13 +355,19 @@ internal static unsafe class CallableGate
 internal sealed class GameLoadContext : AssemblyLoadContext
 {
     private readonly string _directory;
-    private readonly AssemblyDependencyResolver _resolver;
+    // Null in a self-contained game.
+    private readonly AssemblyDependencyResolver? _resolver;
 
     public GameLoadContext(string gameAssemblyPath, bool collectible)
         : base("GodotIL2X.Game", collectible)
     {
         _directory = Path.GetDirectoryName(gameAssemblyPath) ?? "";
-        _resolver = new AssemblyDependencyResolver(gameAssemblyPath);
+        // In a self-contained game .NET itself is in the folder of the game, and was started
+        // with the game as its program: it knows the game's packages and the bindings. They
+        // all come from the default context then, with .NET's own.
+        string? runtime = Path.GetDirectoryName(typeof(object).Assembly.Location);
+        bool selfContained = !string.IsNullOrEmpty(runtime) && Path.GetFullPath(runtime) == Path.GetFullPath(_directory);
+        _resolver = selfContained ? null : new AssemblyDependencyResolver(gameAssemblyPath);
     }
 
     public Assembly LoadFromMemory(string path)
@@ -378,6 +384,10 @@ internal sealed class GameLoadContext : AssemblyLoadContext
 
     protected override Assembly? Load(AssemblyName assemblyName)
     {
+        if (_resolver == null)
+        {
+            return null;
+        }
         // The game's .deps.json knows where its packages are; a plain file next to
         // the game is the fallback. Anything else is .NET's own and comes from
         // the default context.
@@ -395,7 +405,7 @@ internal sealed class GameLoadContext : AssemblyLoadContext
 
     protected override nint LoadUnmanagedDll(string unmanagedDllName)
     {
-        string? path = _resolver.ResolveUnmanagedDllToPath(unmanagedDllName);
+        string? path = _resolver?.ResolveUnmanagedDllToPath(unmanagedDllName);
         return path != null ? LoadUnmanagedDllFromPath(path) : 0;
     }
 }

@@ -241,6 +241,27 @@ static class Shared
         return Process.Start(start) ?? throw new Problem($"{program} could not be started.");
     }
 
+    /// <summary>
+    /// The .NET version the game is made for: what was named, the environment variable
+    /// GODOT_IL2X_DOTNET, or the TargetFramework of the game's project. Every build this
+    /// command starts gets it through the variable (see GodotIL2X.Game.targets).
+    /// </summary>
+    public static string DotnetVersion(string? named, string project)
+    {
+        string? version = named ?? Env("GODOT_IL2X_DOTNET");
+        if (version != null)
+        {
+            if (!int.TryParse(version, out _))
+            {
+                throw new Problem($"The .NET version is a number such as 10 or 11. It was \"{version}\".");
+            }
+            Environment.SetEnvironmentVariable("GODOT_IL2X_DOTNET", version);
+            return version;
+        }
+        Match framework = Regex.Match(File.ReadAllText(project), @"<TargetFramework>\s*net(\d+)\.");
+        return framework.Success ? framework.Groups[1].Value : "";
+    }
+
     public static void Must(string what, int exitCode)
     {
         if (exitCode != 0)
@@ -453,6 +474,11 @@ static class Publish
                                nativeaot: compiled by .NET's own ahead-of-time compiler to
                                addons/godot_il2x/bin/game/nativeaot/{Shared.Library("godot_il2x_game_aot")}
                                dotnet: the C# projects in Release
+                               dotnet-selfcontained: the same with the .NET runtime of this
+                               system, to addons/godot_il2x/bin/game/dotnet-selfcontained
+          -DotnetVersion <n>   The .NET version the game is made for, 10 or 11. Default: the
+                               environment variable GODOT_IL2X_DOTNET, then the
+                               TargetFramework of the game's .csproj.
           -Compiler <name>     What builds the game library of IL2X: {string.Join(", ", Shared.Compilers)}. Default: {Shared.Compilers[0]}
           -IL2X <path>         The IL2X compiler, or the folder of IL2X. Default: the environment
                                variable IL2X, then il2x on the PATH.
@@ -469,7 +495,8 @@ static class Publish
 
     public static int Run(Options options)
     {
-        string runtime = options.Choice("Runtime", "il2x", "nativeaot", "dotnet") ?? "il2x";
+        string runtime = options.Choice("Runtime", "il2x", "nativeaot", "dotnet", "dotnet-selfcontained") ?? "il2x";
+        string? dotnetVersion = options.Value("DotnetVersion");
         string compiler = options.Choice("Compiler", Shared.Compilers) ?? Shared.Compilers[0];
         string? il2x = options.Value("IL2X") ?? Shared.Env("IL2X");
         string[] il2xOptions = (options.Value("IL2XOptions") ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries);
@@ -490,6 +517,7 @@ static class Publish
             throw new Problem($"Expected one .csproj in {projectDir}, found {projects.Length}.");
         }
         string project = projects[0];
+        dotnetVersion = Shared.DotnetVersion(dotnetVersion, project);
         string name = Path.GetFileNameWithoutExtension(project);
         string workDir = Path.Combine(projectDir, ".godot", "godot_il2x");
         if (runtime == "il2x")
@@ -512,7 +540,7 @@ static class Publish
             // --strict: a place IL2X cannot compile is an error here, not an exception when the game runs.
             Command(il2x!, ["publish", project, "--output-type", "library", "--compiler", compiler, "--strict", "-o", output, .. il2xOptions], Shared.ClangEnvironment());
             string binaries = compiler == "llvm" ? Path.Combine(output, "llvm", "bin") : Path.Combine(output, "c", "bin", compiler);
-            SetGameLibrary(binaries, name, "il2x-" + compiler, "godot_il2x_game");
+            SetGameLibrary(binaries, name, "il2x-" + compiler, "godot_il2x_game", dotnetVersion);
         }
         else if (runtime == "nativeaot" && preset == null)
         {
@@ -525,11 +553,15 @@ static class Publish
                 environment["PATH"] = Shared.Env("PATH") + Path.PathSeparator + installer;
             }
             Command("dotnet", ["publish", project, "-c", "Release", "-p:GodotIL2XNativeAot=true", "--nologo", "-v", "q"], environment);
-            SetGameLibrary(Path.Combine(workDir, "nativeaot", "publish"), name, "nativeaot", "godot_il2x_game_aot");
+            SetGameLibrary(Path.Combine(workDir, "nativeaot", "publish"), name, "nativeaot", "godot_il2x_game_aot", dotnetVersion);
         }
         else if (runtime == "dotnet" && preset == null)
         {
             Command("dotnet", ["build", project, "-c", "Release", "--nologo", "-v", "q"]);
+        }
+        else if (runtime == "dotnet-selfcontained" && preset == null)
+        {
+            Command("dotnet", ["build", project, "-c", "Release", "-p:GodotIL2XSelfContained=true", "--nologo", "-v", "q"]);
         }
         if (preset == null)
         {
@@ -567,9 +599,16 @@ static class Publish
             throw new Problem($"Godot did not copy the native library {native} into the exported game. Build it first: addons/godot_il2x/native/build{(Shared.Windows ? ".ps1" : ".sh")}");
         }
         Console.WriteLine($"Exported for the runtime {runtime}: {exportDir}");
-        foreach (string file in files)
+        // The .NET of a self-contained game is some two hundred files in a folder of their own.
+        string runtimeFolder = Path.DirectorySeparatorChar + "dotnet" + Path.DirectorySeparatorChar;
+        string[] ofDotnet = files.Where(f => f[exportDir.Length..].Contains(runtimeFolder)).ToArray();
+        foreach (string file in files.Except(ofDotnet))
         {
             Console.WriteLine($"  {new FileInfo(file).Length,12:N0}  {Path.GetRelativePath(exportDir, file)}");
+        }
+        if (ofDotnet.Length > 0)
+        {
+            Console.WriteLine($"  {ofDotnet.Sum(f => new FileInfo(f).Length),12:N0}  {Path.GetRelativePath(exportDir, Path.GetDirectoryName(ofDotnet[0])!)} ({ofDotnet.Length} files: the game's assemblies and .NET)");
         }
         return 0;
     }
@@ -584,7 +623,7 @@ static class Publish
     /// Puts a game library where the native library of the addon looks for it in a project:
     /// a folder for each target, so that every target stays built while another one is used.
     /// </summary>
-    private static void SetGameLibrary(string binaries, string name, string target, string file)
+    private static void SetGameLibrary(string binaries, string name, string target, string file, string dotnetVersion)
     {
         string[] names = [Shared.Library(name), name + Path.GetExtension(Shared.Library(name))];
         string built = names.Select(n => Path.Combine(binaries, n)).FirstOrDefault(File.Exists)
@@ -593,9 +632,9 @@ static class Publish
         Directory.CreateDirectory(folder);
         string library = Path.Combine(folder, Shared.Library(file));
         File.Copy(built, library, true);
-        // The note of the editor's build about what the library was made of: it writes a new one
-        // when it finds the library newer than every source file.
-        File.Delete(Path.Combine(folder, "built.txt"));
+        // The note about what the library was made of. The editor's build writes its own when it
+        // finds the library newer than every source file, and made for the same .NET version.
+        File.WriteAllText(Path.Combine(folder, "built.txt"), "terminal net" + dotnetVersion);
         File.SetLastWriteTimeUtc(library, DateTime.UtcNow);
         Console.WriteLine($"Game library: {library} ({new FileInfo(library).Length} bytes)");
     }
@@ -613,8 +652,11 @@ static class Test
           -Godot <path>    The Godot editor (on Windows the console executable). Default:
                            the environment variable GODOT.
           -Exe <path>      An exported game to run instead of the project.
-          -Runtime <name>  dotnet, nativeaot or il2x. Default: what the project's settings say.
+          -Runtime <name>  dotnet, dotnet-selfcontained, nativeaot or il2x. Default: what the project's settings say.
           -Compiler <name> With il2x in the project, the game library that runs: {string.Join(", ", Shared.Compilers)}.
+          -DotnetVersion <n>  The .NET version the builds of the editor, the reload and the play
+                           test are for (10, 11). Default: that of the game's .csproj. The
+                           self-test runs what was built, whatever it is for.
           -Update          Writes the lines of this run to the file instead of comparing.
 
         Other runs, one at a time:
@@ -633,7 +675,8 @@ static class Test
     {
         string? godot = options.Value("Godot") ?? Shared.Env("GODOT");
         string? exe = options.Value("Exe");
-        string? runtime = options.Choice("Runtime", "dotnet", "nativeaot", "il2x");
+        string? runtime = options.Choice("Runtime", "dotnet", "dotnet-selfcontained", "nativeaot", "il2x");
+        string? dotnetVersion = options.Value("DotnetVersion");
         string? compiler = options.Choice("Compiler", Shared.Compilers);
         bool update = options.Flag("Update");
         string[] kinds = new[] { "Editor", "Reload", "Play", "Stress" }.Where(options.Flag).ToArray();
@@ -665,7 +708,7 @@ static class Test
             ? ["--headless", "--verbose", "--quit-after", "6000", .. project, "--", "--stress"]
             : ["--headless", .. project, "--fixed-fps", "60", "--", "--selftest"];
 
-        var environment = new Dictionary<string, string?> { ["GODOT_IL2X_RUNTIME"] = runtime, ["GODOT_IL2X_COMPILER"] = compiler };
+        var environment = new Dictionary<string, string?> { ["GODOT_IL2X_RUNTIME"] = runtime, ["GODOT_IL2X_COMPILER"] = compiler, ["GODOT_IL2X_DOTNET"] = dotnetVersion };
         if (kind == "Editor")
         {
             // The editor test checks the runtime itself, so the editor runs on it.

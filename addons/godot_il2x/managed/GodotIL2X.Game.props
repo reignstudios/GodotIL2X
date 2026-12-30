@@ -22,6 +22,14 @@
     <BaseOutputPath>$(GodotIL2XWorkDir)nativeaot\bin\</BaseOutputPath>
   </PropertyGroup>
 
+  <!-- .NET Self-Contained: "dotnet build -p:GodotIL2XSelfContained=true" builds the game with
+       the .NET runtime of this system next to it, so that no .NET has to be installed (the
+       runtime "dotnet-selfcontained"). GodotIL2X.Game.targets says where it is written. -->
+  <PropertyGroup Condition="'$(GodotIL2XSelfContained)' == 'true'">
+    <BaseIntermediateOutputPath>$(GodotIL2XWorkDir)selfcontained\obj\</BaseIntermediateOutputPath>
+    <BaseOutputPath>$(GodotIL2XWorkDir)selfcontained\bin\</BaseOutputPath>
+  </PropertyGroup>
+
   <!-- "il2x publish" builds the project with the property IL2X and the symbol IL2X, so its
        assembly can be another one than that for .NET ("#if IL2X"): folders of its own too. -->
   <PropertyGroup Condition="'$(IL2X)' == 'true'">
@@ -57,6 +65,13 @@
     <PublishDir>$(GodotIL2XWorkDir)nativeaot\publish\</PublishDir>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(GodotIL2XSelfContained)' == 'true'">
+    <SelfContained>true</SelfContained>
+    <!-- The SDK insists on a program to start the game with. Nothing starts it. -->
+    <UseAppHost>true</UseAppHost>
+    <RuntimeIdentifier Condition="'$(RuntimeIdentifier)' == ''">$(NETCoreSdkPortableRuntimeIdentifier)</RuntimeIdentifier>
+  </PropertyGroup>
+
   <ItemGroup>
     <!-- The script language (C# in Godot's "Create Script" window, .cs files attached to
          nodes) and the build from the editor: C# source that every game compiles in, so
@@ -67,7 +82,7 @@
   <!-- What only the game's own project is built with. The projects of the addon are the same
        for every runtime, so none of them is compiled again when another target is built. -->
   <PropertyGroup>
-    <GodotIL2XGameProperties>IL2X;CustomAfterMicrosoftCommonTargets;GodotIL2XNativeAot;GodotIL2XExport</GodotIL2XGameProperties>
+    <GodotIL2XGameProperties>IL2X;CustomAfterMicrosoftCommonTargets;GodotIL2XNativeAot;GodotIL2XSelfContained;GodotIL2XExport</GodotIL2XGameProperties>
   </PropertyGroup>
 
   <ItemGroup>

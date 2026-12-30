@@ -4,11 +4,14 @@ C# for the standard Godot 4.8 editor (the build without C#), as a GDExtension.
 
 You write classes in C# that derive from Godot's classes. Godot sees each one as a class of its own, like `Node3D` or `Timer`: you add it to a scene, set its properties in the inspector, connect its signals, and call it from GDScript. A class in a file of its own name is a script as well: C# is in the Language list of the editor's "Attach Node Script" window, and `Enemy.cs` can be attached to a node.
 
-The same C# runs on three runtimes, and you choose one in a menu of the editor:
+The same C# runs in four ways, and you choose one in a menu of the editor:
 
-- **.NET 10**, loaded into Godot's process. The .NET 10 runtime has to be installed on the PC that runs the game.
+- **.NET**, loaded into Godot's process. .NET has to be installed on the PC that runs the game.
+- **.NET Self-Contained**, the same with .NET itself in the game's folder. Nothing has to be installed, and an exported game is about 80 MB larger.
 - **.NET AOT**, .NET's own ahead-of-time compiler (Native AOT). It turns the C# into a native library that brings its small runtime with it. No .NET has to be installed on the PC that runs the game, and an exported game is four files.
 - **IL2X**, a compiler that turns the C# into C or LLVM IR and that into a native library. Nothing of .NET is loaded, and an exported game is four files.
+
+.NET is **.NET 10 or .NET 11**, as you choose for the project.
 
 This repository is the extension (`addons/godot_il2x/`) and a test project around it: a box car to drive and the test scenes. It runs on **Windows and Linux**, on x64 and on ARM64, **and on macOS**, on Apple silicon and on Intel.
 
@@ -17,7 +20,7 @@ This repository is the extension (`addons/godot_il2x/`) and a test project aroun
 On every system:
 
 - **Godot 4.8**, the standard build. Below, `<godot>` is the path of its program: on Windows the console executable (`Godot_v4.8-stable_win64_console.exe`), on Linux `Godot_v4.8-stable_linux.x86_64`, on macOS `/Applications/Godot.app/Contents/MacOS/Godot`.
-- **The .NET 10 SDK.** It builds the C# on every runtime. A newer SDK works too, with the .NET 10 runtime installed next to it.
+- **The .NET 10 SDK or the .NET 11 SDK.** It builds the C# on every runtime. The .NET 11 SDK builds for both versions; see "The .NET version" for what else each one needs.
 - **For the runtime IL2X:** the IL2X compiler, built on that system: `dotnet build IL2X.CLI -c Release` in the folder of IL2X.
   **Tell the editor once where it is:** choose "Set the IL2X Path..." in the GodotIL2X menu and pick the folder of IL2X, or the program in it: `IL2X.CLI/bin/Release/net10.0/il2x.exe` (`il2x`, without an ending, on Linux and macOS).
   Below, `<il2x>` is that folder or program; the commands for a terminal take it as `-IL2X <il2x>`, or from the environment variable `IL2X`.
@@ -47,6 +50,7 @@ Instead of passing `-Godot <godot>` and `-IL2X <il2x>` each time you can set the
      <Import Project="addons/godot_il2x/managed/GodotIL2X.Game.props" />
 
      <PropertyGroup>
+       <!-- The .NET version: net10.0 or net11.0. The editor's GodotIL2X menu changes it, too. -->
        <TargetFramework>net10.0</TargetFramework>
        <Nullable>enable</Nullable>
      </PropertyGroup>
@@ -216,11 +220,12 @@ Opening a script from the editor follows Editor Settings > Text Editor > Externa
 
 ### Which runtime
 
-**The menu "GodotIL2X" at the top of the editor, next to the play buttons, chooses what the game is played on**, and its button shows the choice: `GodotIL2X: .NET`.
+**The menu "GodotIL2X" at the top of the editor, next to the play buttons, chooses what the game is played on**, and its button shows the choice: `GodotIL2X: .NET (10)`.
 
 | Entry | What it does | First build of a change |
 | --- | --- | --- |
-| .NET | runs the C# on .NET 10 inside Godot | a second or two |
+| .NET | runs the C# on the .NET that is installed, inside Godot | a second or two |
+| .NET Self-Contained | the same, on a .NET that comes with the game | two seconds; the very first gets .NET as a package (about 30 MB) |
 | .NET AOT | compiles it to a native library with .NET's own compiler | several seconds |
 | IL2X (MSVC), IL2X (GCC), IL2X (Clang) | compiles it to C with IL2X, and that with this compiler | twenty seconds and more |
 | IL2X (LLVM) | compiles it to LLVM IR with IL2X | twenty seconds and more |
@@ -233,9 +238,29 @@ Opening a script from the editor follows Editor Settings > Text Editor > Externa
 - **Which IL2X is used** and where it was found stands at the end of the menu, or what is wrong with it: no path set, not found, not built yet, or in need of an update.
 - **"Set the IL2X Path..."** says where it is: pick the folder of IL2X or the program in it. It is kept in the editor's settings (Editor Settings > Godot Il2x > Il2x Compiler Path), not in your project. The environment variable `IL2X` wins over it, and without both an `il2x` on the PATH is used. No other place is searched.
 
-**The choice is yours alone**: it is written to `.godot/godot_il2x/local.cfg`, which git ignores. What a project starts with, for everybody, is in `addons/godot_il2x/godot_il2x.cfg`: `runtime = dotnet`, `nativeaot` or `il2x`, and for IL2X `il2x_compiler = msvc`, `gcc`, `clang` or `llvm` (without it each system takes its default, which is best when people on several systems share the project). The environment variables `GODOT_IL2X_RUNTIME` and `GODOT_IL2X_COMPILER` win over both; the menu then says so and cannot be changed.
+**The choice is yours alone**: it is written to `.godot/godot_il2x/local.cfg`, which git ignores. What a project starts with, for everybody, is in `addons/godot_il2x/godot_il2x.cfg`: `runtime = dotnet`, `dotnet-selfcontained`, `nativeaot` or `il2x`, and for IL2X `il2x_compiler = msvc`, `gcc`, `clang` or `llvm` (without it each system takes its default, which is best when people on several systems share the project). The environment variables `GODOT_IL2X_RUNTIME` and `GODOT_IL2X_COMPILER` win over both; the menu then says so and cannot be changed.
 
 **The editor itself always runs C# on .NET**, whichever the game uses: only .NET can let go of code it has loaded and load the next build. The first line Godot prints says what runs: `runtime: il2x (llvm)` for a game, `runtime: dotnet in the editor, il2x (llvm) for the game` in the editor.
+
+### The .NET version
+
+**Two different things have a version number.** The **SDK** is the tool that builds; the **.NET version** is what your code is made for: which .NET runs it, and which .NET classes and which C# it may use. A new SDK builds for older versions too, so you never need two SDKs: with the .NET 11 SDK you make a game for .NET 10 or for .NET 11.
+
+**The entry ".NET Version" of the GodotIL2X menu chooses 10 or 11.** The choice is the project's, not yours alone: it is the line `<TargetFramework>net10.0</TargetFramework>` of your `.csproj`, which is in git and which your code editor reads as well. Changing the line by hand is the same. 10 is a good choice unless you want something that is new in 11: it is a version with long support.
+
+| The game runs on | To play it here | On the player's PC |
+| --- | --- | --- |
+| .NET | an SDK of the version or newer, **and the runtime of that version** | the .NET runtime of that version |
+| .NET Self-Contained, .NET AOT | an SDK of the version or newer | nothing |
+| IL2X | an SDK of the version or newer | nothing |
+
+- **A version or an entry that cannot be used on this PC is gray**, and says what to install.
+- **IL2X** compiles the same code, whichever version it is made for, but runs it on its own library, which is that of .NET 10. A class that is new in .NET 11 fails in the build with IL2X.
+- **The editor** runs on the newest .NET that is installed when it starts, which loads the C# of both versions. So the version of the game never needs another editor or a restart (only after you installed a newer .NET while the editor was open).
+- **An export preset** can name another version than the project ("Dotnet Version", next to "Runtime").
+- The environment variable `GODOT_IL2X_DOTNET` (`10`, `11`) wins over all of it; `publish.ps1` has the option `-DotnetVersion`.
+- **A file `global.json`** in your project can hold back a newer SDK. If the menu says that the SDK here is an older one than you installed, look there.
+- .NET 8 and .NET 9 are not supported by this addon.
 
 A good way to work: stay on .NET while you write the game, and switch to the runtime you ship to test it.
 
@@ -255,7 +280,7 @@ $env:GODOT_IL2X_COMPILER = 'llvm'
 <godot> --path .
 ```
 
-The first line compiles your C# to the game library of that compiler (`addons/godot_il2x/bin/game/il2x-llvm/godot_il2x_game.dll`); without `-Compiler` it is the default of your system. (On Linux the library is `libgodot_il2x_game.so`, on macOS `libgodot_il2x_game.dylib`, and the two variables are set with `export GODOT_IL2X_RUNTIME=il2x GODOT_IL2X_COMPILER=llvm`.) The next two choose what the game runs on in this PowerShell window. For .NET AOT it is `publish.ps1 -Runtime nativeaot` and `GODOT_IL2X_RUNTIME = 'nativeaot'`. Without the variables a game started here runs on what the menu of the editor says.
+The first line compiles your C# to the game library of that compiler (`addons/godot_il2x/bin/game/il2x-llvm/godot_il2x_game.dll`); without `-Compiler` it is the default of your system. (On Linux the library is `libgodot_il2x_game.so`, on macOS `libgodot_il2x_game.dylib`, and the two variables are set with `export GODOT_IL2X_RUNTIME=il2x GODOT_IL2X_COMPILER=llvm`.) The next two choose what the game runs on in this PowerShell window. For .NET AOT it is `publish.ps1 -Runtime nativeaot` and `GODOT_IL2X_RUNTIME = 'nativeaot'`, for .NET Self-Contained both times `dotnet-selfcontained`. Without the variables a game started here runs on what the menu of the editor says.
 
 To run the editor itself on IL2X or .NET AOT, write `editor_runtime = il2x` into `godot_il2x.cfg` (or set the environment variable `GODOT_IL2X_EDITOR_RUNTIME`). Neither can load a library a second time, so that editor has to be restarted after each build, and says so.
 
@@ -263,11 +288,12 @@ To run the editor itself on IL2X or .NET AOT, write `editor_runtime = il2x` into
 
 Export as any Godot project: Project > Export, choose or add a preset for the system you are on, press "Export Project...". **Each system exports its own games**: the C# is compiled with the compilers of that system, for its processor.
 
-**The preset has the option "Runtime"** (in the section "C#", at the end of its options): the entries of the menu, or "Project Default", which is the setting in `godot_il2x.cfg`. The choice of the menu is for Play only and never changes an export. The export builds the C# for that runtime (in Release) and puts its files next to the game:
+**The preset has the option "Runtime"** (in the section "C#", at the end of its options): the entries of the menu, or "Project Default", which is the setting in `godot_il2x.cfg`. The choice of the menu is for Play only and never changes an export. **"Dotnet Version"** below it is the .NET version, or "Project Default", which is that of your `.csproj`. The export builds the C# for that runtime (in Release) and puts its files next to the game:
 
 - **IL2X:** the executable, its `.pck`, `godot_il2x.dll` and `godot_il2x_game.dll`. It runs on a PC without .NET.
 - **.NET AOT:** the executable, its `.pck`, `godot_il2x.dll` and `godot_il2x_game_aot.dll`. It runs on a PC without .NET.
-- **.NET:** the executable, its `.pck`, `godot_il2x.dll`, your assembly, the bindings (5 MB), the loader and a small settings file. The PC that runs it needs the .NET 10 runtime.
+- **.NET:** the executable, its `.pck`, `godot_il2x.dll`, your assembly, the bindings (5 MB), the loader and three small settings files. The PC that runs it needs the .NET runtime of the version the game is made for (.NET 10 or .NET 11); without it the game starts without its C#, and prints which one to install.
+- **.NET Self-Contained:** the executable, its `.pck`, `godot_il2x.dll`, a small settings file, and the folder `dotnet` with your assembly, the bindings and .NET itself (about 90 MB, 190 files). It runs on a PC without .NET. Security updates of .NET reach the players with your next export, because the game does not use the .NET of their PC. .NET is not trimmed to what the game uses: a game trimmed that way did not start.
 
 On Linux and macOS the two libraries are named `libgodot_il2x.so` and `libgodot_il2x_game.so`, or `.dylib`.
 
@@ -292,6 +318,7 @@ From the command line, for the runtime the preset names:
 addons/godot_il2x/tools/publish.ps1 -IL2X <il2x> -Export "Windows Desktop" -Godot <godot>
 addons/godot_il2x/tools/publish.ps1 -Runtime nativeaot -Export "Windows Desktop" -Godot <godot>
 addons/godot_il2x/tools/publish.ps1 -Runtime dotnet -Export "Windows Desktop" -Godot <godot>
+addons/godot_il2x/tools/publish.ps1 -Runtime dotnet-selfcontained -DotnetVersion 11 -Export "Windows Desktop" -Godot <godot>
 ```
 
 `"Windows Desktop"` is the name of your preset. The game goes to `export/<runtime>/` (`-ExportDir` names another folder, `-ExportName` another name for the executable, `-ExportDebug` uses Godot's debug template).
@@ -410,6 +437,7 @@ Code written for Godot's C# mostly reads the same here: the classes, methods, pr
 - **After an update of the addon, restart the editor once.** The build and the game work at once; the editor itself goes on with the part of the addon it started with (the loader), and says so in the Output panel after a build.
 - **The signal dock of the editor cannot write a new C# method** for a connection: write the method, mark it `[Export]`, build, and pick it.
 - **No debugger setup is provided**, and attaching a .NET debugger to the Godot process is not tested. Under IL2X the game is native code.
+- **On Linux .NET needs the ICU libraries of the system** (`libicu`), on every kind of .NET, as every .NET program does. Desktop systems have them.
 - **IL2X has its own core library**, which is smaller than .NET's, and it has no stack traces. Code that uses reflection, `dynamic`, or a part of .NET it does not have fails at build time (the build uses `--strict`), not in the game.
 - **A call from GDScript to C# costs more on IL2X** than on .NET: 31 to 43 ns for a method instead of 29, by the compiler (LLVM is the fastest). A call from C# to Godot costs nearly the same on every runtime.
 - **Left out of the value types:** the OK HSL members of `Color`.
@@ -421,7 +449,7 @@ Code written for Godot's C# mostly reads the same here: the classes, methods, pr
 
 - `addons/godot_il2x/`: the extension. `native/` is the C source of the native library, `managed/` the C# (bindings, source generator, loader), `tools/` the generator of the bindings, and the commands for a terminal (`godot_il2x.cs`, which `publish.ps1`, `publish.sh` and the other scripts start).
 - `car/`, `main.tscn`: a box car to drive (W/A/S/D, Space brakes, Tab opens the menu of test scenes).
-- `tests/`: the test scenes, about 3,000 checks that have to give the same lines on every runtime. `tests/run.ps1 -Godot <godot> [-Runtime dotnet|nativeaot|il2x] [-Compiler msvc|gcc|clang|llvm]` runs them (`tests/run.sh` on Linux and macOS).
+- `tests/`: the test scenes, about 3,000 checks that have to give the same lines on every runtime. `tests/run.ps1 -Godot <godot> [-Runtime dotnet|dotnet-selfcontained|nativeaot|il2x] [-Compiler msvc|gcc|clang|llvm]` runs them (`tests/run.sh` on Linux and macOS).
 - `AGENTS.md`: the design decisions, what the bindings cover in detail, and how the tests work.
 
 Code that was ported from Godot is listed in `addons/godot_il2x/THIRD_PARTY_NOTICES.md`.

@@ -7,8 +7,11 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <!-- Writes GodotIL2X.Loader.runtimeconfig.json, which hostfxr starts .NET with. -->
+    <!-- Writes GodotIL2X.Loader.runtimeconfig.json, which the editor starts .NET with: the
+         newest .NET that is installed, so that it can load the C# of a game that is made for
+         any version. (A game is started with the runtimeconfig.json of its own build.) -->
     <EnableDynamicLoading>true</EnableDynamicLoading>
+    <RollForward>LatestMajor</RollForward>
     <GenerateDependencyFile>false</GenerateDependencyFile>
     <DebugType>embedded</DebugType>
     <!-- Built straight into the addon's bin folder, next to the native library. -->

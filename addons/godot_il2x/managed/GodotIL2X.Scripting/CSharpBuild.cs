@@ -156,6 +156,9 @@ public static class CSharpBuild
         return FileAccess.FileExists(path) ? path + "|" + FileAccess.GetModifiedTime(path) + "|" + FileAccess.GetMd5(path) : "";
     }
 
+    /// <summary>The .NET version the assembly of the last build is made for.</summary>
+    public static string BuiltVersion() => Setting(GameSettingsFile, "dotnet_version") ?? "";
+
     /// <summary>
     /// True when the loader of the addon (GodotIL2X.Loader.dll) is another one than this editor
     /// runs. .NET keeps the loader it started with for as long as the editor runs (the editor
@@ -215,19 +218,44 @@ public static class CSharpBuild
         return slash < 0 ? path : path.Substring(slash + 1);
     }
 
-    /// <summary>Builds for the target the game is played on. See <see cref="Build"/>.</summary>
-    public static bool Run() => Build(GameTarget(), false);
+    /// <summary>Builds for the target the game is played on. See <see cref="Build(string, bool, string)"/>.</summary>
+    public static bool Run() => Build(GameTarget(), false, CSharpDotnet.Version());
+
+    /// <summary>
+    /// Builds for a target and a .NET version, whatever version the project file names: the
+    /// builds read an environment variable that wins over it.
+    /// </summary>
+    public static bool Build(string target, bool forExport, string version)
+    {
+        string before = OS.GetEnvironment(CSharpDotnet.Variable);
+        bool other = version.Length > 0 && version != CSharpDotnet.Version();
+        if (other)
+        {
+            OS.SetEnvironment(CSharpDotnet.Variable, version);
+        }
+        bool succeeded = Build(target, forExport);
+        if (other && before.Length > 0)
+        {
+            OS.SetEnvironment(CSharpDotnet.Variable, before);
+        }
+        else if (other)
+        {
+            OS.UnsetEnvironment(CSharpDotnet.Variable);
+        }
+        return succeeded;
+    }
 
     /// <summary>
     /// Builds the C# of the project for a target, and blocks until that is done.
-    /// .NET: the C# project in Debug (in Release for an export). .NET AOT and IL2X: the
+    /// .NET: the C# project in Debug (in Release for an export). .NET Self-Contained: the same
+    /// in Release, with .NET next to it. .NET AOT and IL2X: the
     /// publish, which builds the C# project in Release and compiles it to the game library of
     /// the target; it is left out when the source files are those the library was made of, so
     /// going back to a target that is built costs nothing. The editor runs C# on .NET whatever
     /// the game runs on, so for Play the build for .NET comes first with every target.
     /// Returns true when the game can run; otherwise <see cref="Errors"/> says why not.
     /// </summary>
-    public static bool Build(string target, bool forExport)
+    private static bool Build(string target, bool forExport)
     {
         s_errors.Clear();
         s_output = "";
@@ -244,6 +272,15 @@ public static class CSharpBuild
                 " (the settings runtime and il2x_compiler of " + SettingsFile + ", or the GodotIL2X menu of the editor).");
             return false;
         }
+        string version = CSharpDotnet.Version();
+        CSharpTargets.Missing(target);
+        string noSdk = CSharpDotnet.Sdk().Length > 0 ? CSharpDotnet.MissingSdk(version) : "";
+        if (noSdk.Length > 0)
+        {
+            Fail("The C# is to be made for .NET " + version + ": " + noSdk + ". The version is the TargetFramework of " + FileName(project) +
+                ", which the GodotIL2X menu of the editor changes; an export preset may name another.");
+            return false;
+        }
         ulong start = Time.GetTicksMsec();
         bool succeeded;
         if (target == CSharpTargets.Dotnet)
@@ -252,7 +289,7 @@ public static class CSharpBuild
         }
         else
         {
-            string sources = SourcesText();
+            string sources = SourcesText() + " net" + version;
             succeeded = (forExport || BuildForEditor(project, sources)) && Publish(target, project, sources);
         }
         s_seconds = (Time.GetTicksMsec() - start) / 1000.0;
@@ -260,7 +297,7 @@ public static class CSharpBuild
         {
             ulong tenths = (Time.GetTicksMsec() - start + 50) / 100;
             string seconds = (tenths / 10) + "." + (tenths % 10) + " s";
-            GD.Print("C#: ", CSharpTargets.Title(target), s_upToDate ? " is built already (checked in " + seconds + ")" : " built in " + seconds);
+            GD.Print("C#: ", CSharpTargets.Title(target), target == CSharpTargets.Dotnet || target == CSharpTargets.SelfContained || target == CSharpTargets.NativeAot ? " (" + version + ")" : "", s_upToDate ? " is built already (checked in " + seconds + ")" : " built in " + seconds);
         }
         return succeeded;
     }
@@ -300,8 +337,40 @@ public static class CSharpBuild
         return true;
     }
 
+    /// <summary>
+    /// The game with .NET next to it, in the folder the native library starts it from and an
+    /// export takes it from. Left out when the folder was made of these sources, with this SDK
+    /// (which brings the .NET that is put there).
+    /// </summary>
+    private static bool BuildSelfContained(string project, string sources)
+    {
+        string version = CSharpDotnet.Version();
+        string folder = ProjectSettings.GlobalizePath(CSharpTargets.SelfContainedFolder(version));
+        string stampFile = folder.Substring(0, folder.LastIndexOf('/')) + "/built.txt";
+        string made = sources + " sdk" + CSharpDotnet.Sdk();
+        string name = FileName(project);
+        name = name.Substring(0, name.Length - ".csproj".Length);
+        if (FileAccess.FileExists(folder + "/" + name + ".dll") && FileAccess.FileExists(stampFile) && FileAccess.GetFileAsString(stampFile).Trim() == made)
+        {
+            s_upToDate = true;
+            return true;
+        }
+        GD.Print("C#: dotnet build ", FileName(project), " (Release, self-contained). The first time it gets the .NET runtime as a package.");
+        if (!Execute("dotnet", new[] { "build", project, "-c", "Release", "-p:GodotIL2XSelfContained=true", "-nologo", "-v:m", "-clp:NoSummary" }, "the self-contained build"))
+        {
+            return false;
+        }
+        using FileAccess? file = FileAccess.Open(stampFile, FileAccess.ModeFlags.Write);
+        file?.StoreString(made);
+        return true;
+    }
+
     private static bool Publish(string target, string project, string sources)
     {
+        if (target == CSharpTargets.SelfContained)
+        {
+            return BuildSelfContained(project, sources);
+        }
         bool il2x = CSharpTargets.Runtime(target) == CSharpTargets.Il2x;
         string compiler = CSharpTargets.Compiler(target);
         string library = ProjectSettings.GlobalizePath(CSharpTargets.GameLibrary(target));
@@ -311,17 +380,20 @@ public static class CSharpBuild
         string il2xPath = compilerPlace != null ? compilerPlace.Program : "";
 
         // What the game library is made of: which source files there are, and for IL2X which compiler.
-        string made = sources;
+        // (.NET AOT comes with the SDK, so another SDK makes another library.)
+        string made = il2x ? sources : sources + " sdk" + CSharpDotnet.Sdk();
         if (il2x && il2xPath.Length > 0 && FileAccess.FileExists(il2xPath))
         {
             made += " " + FileAccess.GetModifiedTime(il2xPath) + " " + il2xPath;
         }
         string stamp = FileAccess.FileExists(stampFile) ? FileAccess.GetFileAsString(stampFile).Trim() : "";
-        // No note at all: the library was published in a terminal (publish.ps1). It is taken when it
-        // is newer than every source file. (A file time is in whole seconds: the same second is not newer.)
-        if (FileAccess.FileExists(library) && (stamp == made || (stamp.Length == 0 && NewestSource() < FileAccess.GetModifiedTime(library))))
+        // The note of a publish in a terminal (publish.ps1) says only the .NET version. The library is
+        // taken when it is newer than every source file. (A file time is in whole seconds: the same
+        // second is not newer.)
+        bool fromTerminal = stamp == "terminal net" + CSharpDotnet.Version();
+        if (FileAccess.FileExists(library) && (stamp == made || (fromTerminal && NewestSource() < FileAccess.GetModifiedTime(library))))
         {
-            if (stamp.Length == 0)
+            if (fromTerminal)
             {
                 using FileAccess? note = FileAccess.Open(stampFile, FileAccess.ModeFlags.Write);
                 note?.StoreString(made);
@@ -422,6 +494,25 @@ public static class CSharpBuild
             OS.UnsetEnvironment(Named);
         }
         return succeeded;
+    }
+
+    /// <summary>The C# project of the game (<c>res://MyGame.csproj</c>), or null when there is not exactly one.</summary>
+    public static string? ProjectFile()
+    {
+        string? found = null;
+        string[] files = DirAccess.GetFilesAt("res://");
+        for (int i = 0; i < files.Length; i++)
+        {
+            if (files[i].EndsWith(".csproj", StringComparison.OrdinalIgnoreCase))
+            {
+                if (found != null)
+                {
+                    return null;
+                }
+                found = "res://" + files[i];
+            }
+        }
+        return found;
     }
 
     private static string? FindProject()
@@ -675,11 +766,14 @@ public partial class CSharpBuildPlugin : EditorPlugin
     private const int BuildEntry = 100;
     private const int Il2xPathEntry = 101;
     private const int Il2xFromEntry = 102;
+    private const int VersionEntry = 103;
 
     private VBoxContainer? _panel;
     private Label? _summary;
     private ItemList? _list;
     private MenuButton? _menu;
+    // The menu in the menu, with the .NET versions. The menu owns it.
+    private PopupMenu? _versions;
     private FileDialog? _il2xDialog;
     private AcceptDialog? _il2xMessage;
     private string[] _menuTargets = System.Array.Empty<string>();
@@ -727,6 +821,9 @@ public partial class CSharpBuildPlugin : EditorPlugin
         PopupMenu popup = _menu.GetPopup();
         popup.AboutToPopup += FillMenu;
         popup.IdPressed += MenuChosen;
+        _versions = new PopupMenu();
+        _versions.Name = "DotnetVersions";
+        _versions.IdPressed += VersionChosen;
         AddControlToContainer(CustomControlContainer.Toolbar, _menu);
         // In front of the play buttons, where a person looks before pressing Play.
         Node bar = _menu.GetParent();
@@ -752,6 +849,11 @@ public partial class CSharpBuildPlugin : EditorPlugin
         if (_menu != null)
         {
             RemoveControlFromContainer(CustomControlContainer.Toolbar, _menu);
+            if (_versions != null && _versions.GetParent() == null)
+            {
+                _versions.QueueFree();
+            }
+            _versions = null;
             _menu.QueueFree();
             _menu = null;
         }
@@ -792,7 +894,27 @@ public partial class CSharpBuildPlugin : EditorPlugin
         BuildNow();
     }
 
-    /// <summary>What the game is played on: dotnet, nativeaot, il2x-msvc, il2x-clang, il2x-llvm or il2x-gcc.</summary>
+    /// <summary>The .NET version the C# is made for: "10", "11".</summary>
+    [Export]
+    public string DotnetVersion() => CSharpDotnet.Version();
+
+    /// <summary>
+    /// Makes the C# of the project for another .NET version, as the menu does: it is written
+    /// into the project file. False for a version that is not offered, when the environment
+    /// variable decides, and when the project file names no version in the usual way.
+    /// </summary>
+    [Export]
+    public bool ChooseDotnetVersion(string version)
+    {
+        if (OS.GetEnvironment(CSharpDotnet.Variable).Length > 0 || !CSharpDotnet.Choose(version))
+        {
+            return false;
+        }
+        ShowTarget();
+        return true;
+    }
+
+    /// <summary>What the game is played on: dotnet, dotnet-selfcontained, nativeaot, il2x-msvc, il2x-clang, il2x-llvm or il2x-gcc.</summary>
     [Export]
     public string GameTarget() => CSharpBuild.GameTarget();
 
@@ -840,21 +962,31 @@ public partial class CSharpBuildPlugin : EditorPlugin
             return System.Array.Empty<string>();
         }
         FillMenu();
-        PopupMenu popup = _menu.GetPopup();
-        var lines = new string[popup.ItemCount];
-        for (int i = 0; i < lines.Length; i++)
+        var lines = new List<string>();
+        AddLines(_menu.GetPopup(), "", lines);
+        return lines.ToArray();
+    }
+
+    private static void AddLines(PopupMenu popup, string indent, List<string> lines)
+    {
+        for (int i = 0; i < popup.ItemCount; i++)
         {
-            lines[i] = (popup.IsItemSeparator(i) ? "-- " : popup.IsItemChecked(i) ? "(x) " : popup.IsItemRadioCheckable(i) ? "( ) " : "") +
-                popup.GetItemText(i) + (popup.IsItemDisabled(i) && !popup.IsItemSeparator(i) ? " [disabled]" : "");
+            lines.Add(indent + (popup.IsItemSeparator(i) ? "-- " : popup.IsItemChecked(i) ? "(x) " : popup.IsItemRadioCheckable(i) ? "( ) " : "") +
+                popup.GetItemText(i) + (popup.IsItemDisabled(i) && !popup.IsItemSeparator(i) ? " [disabled]" : ""));
+            if (popup.GetItemSubmenuNode(i) is PopupMenu inner)
+            {
+                AddLines(inner, indent + "    ", lines);
+            }
         }
-        return lines;
     }
 
     private void ShowTarget()
     {
         if (_menu != null)
         {
-            _menu.Text = "GodotIL2X: " + CSharpTargets.Title(CSharpBuild.GameTarget());
+            // IL2X has its own library, so the .NET version is not what a person chose it for.
+            string target = CSharpBuild.GameTarget();
+            _menu.Text = "GodotIL2X: " + CSharpTargets.Title(target) + (CSharpTargets.Runtime(target) == CSharpTargets.Il2x ? "" : " (" + CSharpDotnet.Version() + ")");
         }
     }
 
@@ -866,6 +998,7 @@ public partial class CSharpBuildPlugin : EditorPlugin
         }
         PopupMenu popup = _menu.GetPopup();
         popup.Clear();
+        string version = CSharpDotnet.Version();
         string current = CSharpBuild.GameTarget();
         string environment = CSharpBuild.TargetSetByEnvironment();
         popup.AddSeparator(environment.Length > 0 ? "Play the game on (set by " + environment + ")" : "Play the game on");
@@ -880,11 +1013,18 @@ public partial class CSharpBuildPlugin : EditorPlugin
             // The current one stays as it is: it shows what Play will try, and why that fails.
             popup.SetItemDisabled(index, target != current && (missing.Length > 0 || environment.Length > 0));
             popup.SetItemTooltip(index, missing.Length > 0 ? "Not possible on this computer now: " + missing + "." :
-                target == CSharpTargets.Dotnet ? "The game runs on .NET 10, hosted inside Godot. The fastest build." :
+                target == CSharpTargets.Dotnet ? "The game runs on .NET " + version + ", hosted inside Godot. The fastest build. An exported game needs .NET " + version + " installed on the player's computer." :
+                target == CSharpTargets.SelfContained ? "The same, with .NET " + version + " itself in the game's folder: an exported game is about 80 MB larger, and needs no .NET installed." :
                 target == CSharpTargets.NativeAot ? "The game's C# is compiled to a native library by .NET's own ahead-of-time compiler. No .NET is needed to run it." :
                 "The game's C# is compiled to a native library by IL2X, through " + (CSharpTargets.Compiler(target) == "llvm" ? "LLVM" : "the C compiler " + CSharpTargets.Compiler(target)) + ". No .NET is needed to run it.");
         }
         popup.AddSeparator();
+        if (_versions != null)
+        {
+            FillVersions(_versions, version, current);
+            popup.AddSubmenuNodeItem(".NET Version: " + (version.Length > 0 ? version : "?"), _versions, VersionEntry);
+            popup.SetItemTooltip(popup.GetItemIndex(VersionEntry), "The .NET the C# code is made for: what it may use, and what runs it.");
+        }
         popup.AddItem("Build", BuildEntry);
         popup.SetItemTooltip(popup.GetItemIndex(BuildEntry), "Builds the C# for " + CSharpTargets.Title(current) + " now. Play does it by itself.");
         // Which IL2X is used and where it is known from, or what is wrong with it.
@@ -901,6 +1041,51 @@ public partial class CSharpBuildPlugin : EditorPlugin
         popup.SetItemDisabled(popup.GetItemIndex(Il2xPathEntry), named);
         popup.SetItemTooltip(popup.GetItemIndex(Il2xPathEntry), named ? "The environment variable IL2X names the compiler now, and wins over the editor's settings." :
             "Pick " + CSharpIl2x.FileName + " or the folder of IL2X. Kept in the editor's settings, not in the project." + (usable ? "" : "\n" + il2x.Help));
+    }
+
+    /// <summary>The menu in the menu: the .NET versions, with what keeps one from being chosen.</summary>
+    private static void FillVersions(PopupMenu popup, string current, string target)
+    {
+        popup.Clear();
+        bool byEnvironment = OS.GetEnvironment(CSharpDotnet.Variable).Length > 0;
+        bool named = CSharpDotnet.ProjectVersion().Length > 0;
+        popup.AddSeparator(byEnvironment ? "Set by " + CSharpDotnet.Variable : !named ? "The .csproj names no single <TargetFramework>net10.0</TargetFramework>" : "Make the C# for (kept in the .csproj)");
+        for (int i = 0; i < CSharpDotnet.Versions.Length; i++)
+        {
+            string version = CSharpDotnet.Versions[i];
+            // What keeps every target of that version from being built, or this editor from loading it.
+            string missing = CSharpTargets.Missing(CSharpTargets.SelfContained, version);
+            if (missing.Length == 0 && CSharpDotnet.EditorIsOlderThan(version))
+            {
+                missing = "restart the editor first: it runs on .NET " + System.Environment.Version.Major;
+            }
+            popup.AddRadioCheckItem(".NET " + version + (missing.Length > 0 ? "  (" + missing + ")" : ""), i);
+            popup.SetItemChecked(i + 1, version == current);
+            popup.SetItemDisabled(i + 1, version != current && (missing.Length > 0 || byEnvironment || !named));
+            popup.SetItemTooltip(i + 1, "The code may use the classes of .NET " + version + " and its C#. .NET runs the game on .NET " + version +
+                "; .NET Self-Contained and .NET AOT bring it along.");
+        }
+        if (current.Length > 0 && Array.IndexOf(CSharpDotnet.Versions, current) < 0)
+        {
+            string missing = CSharpTargets.Missing(CSharpTargets.SelfContained, current);
+            popup.AddRadioCheckItem(".NET " + current + "  (" + (missing.Length > 0 ? missing : "not tested with GodotIL2X") + ")", CSharpDotnet.Versions.Length);
+            popup.SetItemChecked(popup.ItemCount - 1, true);
+        }
+        popup.AddSeparator(CSharpTargets.Runtime(target) == CSharpTargets.Il2x
+            ? "IL2X runs the game on its own library, that of .NET 10" : "This editor runs on .NET " + System.Environment.Version.Major);
+    }
+
+    private void VersionChosen(long id)
+    {
+        if (id < 0 || id >= CSharpDotnet.Versions.Length || CSharpDotnet.Versions[(int)id] == CSharpDotnet.Version())
+        {
+            return;
+        }
+        string version = CSharpDotnet.Versions[(int)id];
+        if (ChooseDotnetVersion(version))
+        {
+            GD.Print("C#: the code is made for .NET ", version, " from now on (written into the .csproj, for everybody who works on the project). The next Play builds for it.");
+        }
     }
 
     private void MenuChosen(long id)
@@ -1054,6 +1239,11 @@ public partial class CSharpBuildPlugin : EditorPlugin
             return false;
         }
         _loaded = built;
+        if (CSharpDotnet.EditorIsOlderThan(CSharpBuild.BuiltVersion()))
+        {
+            GD.Print("C#: the build is for .NET ", CSharpBuild.BuiltVersion(), ", and this editor was started on .NET ", System.Environment.Version.Major, ": restart the editor to see the changes in the editor. The game has them when it is played.");
+            return false;
+        }
         if (!ScriptBridge.CanReload)
         {
             GD.Print("C#: the build is done. This editor runs C# on ", CSharpRuntime.Name, ", which cannot load code again: restart the editor to see the changes in the editor. The game has them when it is played.");

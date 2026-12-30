@@ -19,6 +19,7 @@ PASS play.clean.nothing_is_held_by_the_editor
 PASS play.clean.play_builds_everything_and_runs
 PASS play.clean.the_loader_is_built_the_same_again
 PASS play.menu.environment_wins
+PASS play.versions.environment_wins
 PASS play.menu.lists_every_target_and_all_can_be_built
 PASS play.menu.refuses_an_unknown_target
 PASS play.il2x_path.is_found
@@ -35,6 +36,8 @@ PASS play.il2x_path.the_environment_variable_wins
 PASS play.menu.says_what_is_missing
 PASS play.menu.dotnet.can_be_chosen
 PASS play.menu.dotnet.play_builds_and_runs
+PASS play.menu.dotnet-selfcontained.can_be_chosen
+PASS play.menu.dotnet-selfcontained.play_builds_and_runs
 PASS play.menu.nativeaot.can_be_chosen
 PASS play.menu.nativeaot.play_builds_and_runs
 PASS play.menu.il2x-clang.can_be_chosen
@@ -42,11 +45,22 @@ PASS play.menu.il2x-clang.play_builds_and_runs
 PASS play.menu.il2x-llvm.can_be_chosen
 PASS play.menu.il2x-llvm.play_builds_and_runs
 PASS play.menu.again.dotnet.play_runs
+PASS play.menu.again.dotnet-selfcontained.play_runs
 PASS play.menu.again.nativeaot.play_runs
 PASS play.menu.again.il2x-clang.play_runs
 PASS play.menu.again.il2x-llvm.play_runs
 PASS play.menu.again.nothing_is_compiled
+PASS play.versions.the_menu_lists_them
+PASS play.versions.refuses_one_that_is_not_offered
+PASS play.versions.the_other_can_be_chosen
+PASS play.versions.other.dotnet.play_builds_and_runs
+PASS play.versions.other.dotnet-selfcontained.play_builds_and_runs
+PASS play.versions.other.nativeaot.play_builds_and_runs
+PASS play.versions.other.il2x-llvm.play_builds_and_runs
+PASS play.versions.the_first_again
+PASS play.versions.the_first_again.play_runs
+PASS play.versions.the_first_again.is_still_built
 PASS play.menu.an_error_starts_no_game
 PASS play.cleanup.builds
 PASS play.cleanup.the_class_is_gone
-PLAYTEST passed=51 failed=0
+PLAYTEST passed=65 failed=0

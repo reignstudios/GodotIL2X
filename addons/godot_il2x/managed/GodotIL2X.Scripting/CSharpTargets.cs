@@ -5,7 +5,7 @@ namespace Godot;
 
 /// <summary>
 /// What the C# of a game can be built for: a runtime, and for IL2X the compiler behind it.
-/// A target has a name (<c>dotnet</c>, <c>nativeaot</c>, <c>il2x-msvc</c>, <c>il2x-clang</c>,
+/// A target has a name (<c>dotnet</c>, <c>dotnet-selfcontained</c>, <c>nativeaot</c>, <c>il2x-msvc</c>, <c>il2x-clang</c>,
 /// <c>il2x-llvm</c>, <c>il2x-gcc</c>), which is also the name of the folder its game library
 /// is kept in, so every target stays built while another one is played.
 ///
@@ -14,6 +14,8 @@ namespace Godot;
 public static class CSharpTargets
 {
     public const string Dotnet = "dotnet";
+    /// <summary>.NET with the runtime in the game's folder, so that none has to be installed.</summary>
+    public const string SelfContained = "dotnet-selfcontained";
     public const string NativeAot = "nativeaot";
     public const string Il2x = "il2x";
 
@@ -41,6 +43,7 @@ public static class CSharpTargets
         }
         var targets = new List<string>();
         targets.Add(Dotnet);
+        targets.Add(SelfContained);
         targets.Add(NativeAot);
         if (system == "Windows")
         {
@@ -66,7 +69,7 @@ public static class CSharpTargets
         return "il2x-" + (compiler.Length > 0 ? compiler : DefaultIl2xCompiler());
     }
 
-    /// <summary>The runtime of a target: dotnet, nativeaot or il2x.</summary>
+    /// <summary>The runtime of a target: dotnet, dotnet-selfcontained, nativeaot or il2x.</summary>
     public static string Runtime(string target) => target.StartsWith("il2x-", StringComparison.Ordinal) ? Il2x : target;
 
     /// <summary>The compiler of IL2X of a target, or empty.</summary>
@@ -81,6 +84,7 @@ public static class CSharpTargets
         switch (target)
         {
             case Dotnet: return ".NET";
+            case SelfContained: return ".NET Self-Contained";
             case NativeAot: return ".NET AOT";
             case "il2x-msvc": return "IL2X (MSVC)";
             case "il2x-clang": return "IL2X (Clang)";
@@ -118,17 +122,23 @@ public static class CSharpTargets
     /// <summary>
     /// The game library of a target in the project, where the native library of the addon
     /// looks for it (<c>res://addons/godot_il2x/bin/game/&lt;target&gt;/...</c>). Empty for
-    /// .NET, which runs the game's assembly.
+    /// .NET and .NET Self-Contained, which run the game's assembly.
     /// </summary>
     public static string GameLibrary(string target)
     {
-        if (target == Dotnet)
+        if (target == Dotnet || target == SelfContained)
         {
             return "";
         }
         string file = LibraryFile(target == NativeAot ? "godot_il2x_game_aot" : "godot_il2x_game");
         return "res://addons/godot_il2x/bin/game/" + target + "/" + file;
     }
+
+    /// <summary>
+    /// The folder of the project with the game and .NET itself, for .NET Self-Contained: one for
+    /// each .NET version, because a game that runs has the files of its .NET open.
+    /// </summary>
+    public static string SelfContainedFolder(string version) => "res://addons/godot_il2x/bin/game/" + SelfContained + "/" + version + "/dotnet";
 
     // What was found on this computer, and when it was looked for.
     private static readonly Dictionary<string, string> s_missing = new Dictionary<string, string>();
@@ -138,9 +148,12 @@ public static class CSharpTargets
     /// <summary>
     /// Why a target cannot be built on this computer now, in a few words, or empty when it
     /// can. Looks for the tools: <c>dotnet</c>, the IL2X compiler, the C compiler or linker.
-    /// What it finds is kept for half a minute.
+    /// What it finds is kept for half a minute. It is asked for the .NET version of the project.
     /// </summary>
-    public static string Missing(string target)
+    public static string Missing(string target) => Missing(target, CSharpDotnet.Version());
+
+    /// <summary>The same for a game that is made for another .NET version.</summary>
+    public static string Missing(string target, string version)
     {
         CSharpIl2x place = CSharpIl2x.Find();
         string il2x = place.Program + place.Problem;
@@ -152,7 +165,12 @@ public static class CSharpTargets
             s_checkedIl2x = il2x;
             Look(place);
         }
-        return s_missing.TryGetValue(target, out string? reason) ? reason : "";
+        if (s_missing.TryGetValue(target, out string? reason))
+        {
+            return reason;
+        }
+        string sdk = CSharpDotnet.MissingSdk(version);
+        return sdk.Length > 0 ? sdk : target == Dotnet ? CSharpDotnet.MissingRuntime(version) : "";
     }
 
     /// <summary>Forgets what was found, so that the next question looks again.</summary>
@@ -162,7 +180,7 @@ public static class CSharpTargets
     {
         bool windows = OS.GetName() == "Windows";
         PutDotnetOnPath();
-        bool dotnet = Runs("dotnet", "--version");
+        bool dotnet = CSharpDotnet.Look();
         // Visual Studio's own tool says where its compilers are; elsewhere they are on the PATH.
         bool msvc = false;
         bool visualStudioClang = false;
@@ -222,7 +240,7 @@ public static class CSharpTargets
                     reason = "no clang or gcc was found";
                 }
             }
-            else if (target != Dotnet)
+            else if (target != Dotnet && target != SelfContained)
             {
                 string compiler = Compiler(target);
                 if (il2xMissing.Length > 0)
@@ -460,6 +478,13 @@ public static class CSharpTargets
             }
         }
         return folders.ToArray();
+    }
+
+    /// <summary>What a program prints, or nothing when it fails.</summary>
+    internal static string Ask(string program, string argument)
+    {
+        using var output = new Godot.Collections.Array();
+        return OS.Execute(program, new[] { argument }, output) == 0 && output.Count > 0 ? output[0].AsString().Replace("\r", "") : "";
     }
 
     private static bool Runs(string program, string argument)

@@ -25,6 +25,9 @@ public partial class CSharpExportPlugin : EditorExportPlugin
     /// </summary>
     public const string RuntimeOption = "c#/runtime";
 
+    /// <summary>The option of an export preset: the .NET version the C# of the game is made for ("10", "11"), or <see cref="ProjectDefault"/>.</summary>
+    public const string VersionOption = "c#/dotnet_version";
+
     /// <summary>The value that leaves the choice to the settings of the project (godot_il2x.cfg).</summary>
     public const string ProjectDefault = "Project Default";
 
@@ -44,22 +47,33 @@ public partial class CSharpExportPlugin : EditorExportPlugin
         {
             values += "," + CSharpTargets.Title(targets[i]);
         }
+        var options = new Godot.Collections.Array<Godot.Collections.Dictionary>();
+        options.Add(Choice(RuntimeOption, values));
+        options.Add(Choice(VersionOption, ProjectDefault + "," + string.Join(",", CSharpDotnet.Versions)));
+        return options;
+    }
+
+    private static Godot.Collections.Dictionary Choice(string name, string values)
+    {
         var info = new Godot.Collections.Dictionary();
-        info["name"] = RuntimeOption;
+        info["name"] = name;
         info["type"] = (int)Variant.Type.String;
         info["hint"] = (int)PropertyHint.Enum;
         info["hint_string"] = values;
         var option = new Godot.Collections.Dictionary();
         option["option"] = info;
         option["default_value"] = ProjectDefault;
-        var options = new Godot.Collections.Array<Godot.Collections.Dictionary>();
-        options.Add(option);
-        return options;
+        return option;
     }
 
     /// <summary>What the export dialog says under an option that cannot work.</summary>
     public override string _GetExportOptionWarning(EditorExportPlatform platform, string option)
     {
+        if (option == VersionOption)
+        {
+            string noSdk = CSharpTargets.Missing(CSharpTargets.SelfContained, Version());
+            return noSdk.Length > 0 ? "C# for .NET " + Version() + " cannot be built on this computer now: " + noSdk + "." : "";
+        }
         if (option != RuntimeOption)
         {
             return "";
@@ -78,7 +92,8 @@ public partial class CSharpExportPlugin : EditorExportPlugin
         {
             return "C#: \"" + target + "\" cannot be built on this system. It is one of: " + string.Join(", ", CSharpTargets.All()) + ".";
         }
-        string missing = CSharpTargets.Missing(target);
+        // An export for .NET needs no installed runtime here: the player's computer does.
+        string missing = CSharpTargets.Missing(target == CSharpTargets.Dotnet ? CSharpTargets.SelfContained : target, Version());
         return missing.Length > 0 ? "C# for " + CSharpTargets.Title(target) + " cannot be built on this computer now: " + missing + "." : "";
     }
 
@@ -106,6 +121,16 @@ public partial class CSharpExportPlugin : EditorExportPlugin
             compiler = CSharpTargets.Compiler(target);
         }
         return CSharpTargets.Make(runtime, compiler);
+    }
+
+    /// <summary>
+    /// The .NET version of the preset that is exported: the environment variable
+    /// GODOT_IL2X_DOTNET, else the option of the preset, else the project file.
+    /// </summary>
+    private string Version()
+    {
+        string chosen = GetOption(VersionOption).AsString();
+        return OS.GetEnvironment(CSharpDotnet.Variable).Length == 0 && chosen.Length > 0 && chosen != ProjectDefault ? chosen : CSharpDotnet.Version();
     }
 
     /// <summary>
@@ -160,8 +185,9 @@ public partial class CSharpExportPlugin : EditorExportPlugin
         }
 
         string target = Target();
-        GD.Print("C#: the export is for ", CSharpTargets.Title(target), ".");
-        if (!CSharpBuild.Build(target, true))
+        string version = Version();
+        GD.Print("C#: the export is for ", CSharpTargets.Title(target), ", the C# is made for .NET ", version, ".");
+        if (!CSharpBuild.Build(target, true, version))
         {
             IReadOnlyList<CSharpBuildError> errors = CSharpBuild.Errors;
             for (int i = 0; i < errors.Count; i++)
@@ -188,12 +214,14 @@ public partial class CSharpExportPlugin : EditorExportPlugin
         // it, go to the resources. (Godot also gives the app the right to compile code while
         // it runs, which .NET needs: it does so when a class named CSharpScript exists.)
         bool app = platform.GetOsName() == "macOS";
-        string place = app && target == CSharpTargets.Dotnet ? "Contents/Resources/GodotIL2X" : "";
+        string place = app && (target == CSharpTargets.Dotnet || target == CSharpTargets.SelfContained) ? "Contents/Resources/GodotIL2X" : "";
         var files = new List<string>();
+        // What goes into the folder of .NET itself, with the path below that folder.
+        var ofDotnet = new List<string>();
+        string dotnet = CSharpTargets.SelfContainedFolder(version);
         if (target == CSharpTargets.Dotnet)
         {
             files.Add(AddonBin + "GodotIL2X.Loader.dll");
-            files.Add(AddonBin + "GodotIL2X.Loader.runtimeconfig.json");
             // The game's assembly and what it references (the bindings, packages), without debug symbols.
             string managed = WorkFolder + "bin/Release/";
             string assembly = "";
@@ -203,22 +231,33 @@ public partial class CSharpExportPlugin : EditorExportPlugin
                 string name = built[i];
                 if (name.EndsWith(".runtimeconfig.json", StringComparison.Ordinal))
                 {
-                    // The loader has its own; the game is never started as a program.
+                    // .NET is started with it: it names the version, and has the project's settings for .NET.
                     assembly = name.Substring(0, name.Length - ".runtimeconfig.json".Length) + ".dll";
                 }
-                else if (name.EndsWith(".dll", StringComparison.Ordinal) || name.EndsWith(".json", StringComparison.Ordinal))
+                if (name.EndsWith(".dll", StringComparison.Ordinal) || name.EndsWith(".json", StringComparison.Ordinal))
                 {
                     files.Add(managed + name);
                 }
             }
-            // An exported game has no project to read the settings of: a file next to it says what it runs.
-            string settings = WorkFolder + "export/godot_il2x.cfg";
-            DirAccess.MakeDirRecursiveAbsolute(ProjectSettings.GlobalizePath(WorkFolder + "export"));
-            using (FileAccess? file = FileAccess.Open(settings, FileAccess.ModeFlags.Write))
+            files.Add(WriteSettings(target, version, assembly));
+        }
+        else if (target == CSharpTargets.SelfContained)
+        {
+            // Everything of C# and of .NET is in one folder, which the build made whole.
+            FilesOf(dotnet, "", ofDotnet);
+            string assembly = "";
+            for (int i = 0; i < ofDotnet.Count; i++)
             {
-                file?.StoreString("# Written by the export of GodotIL2X.\nruntime = dotnet\ndotnet_assembly = " + assembly + "\n");
+                const string Ending = ".runtimeconfig.json";
+                if (ofDotnet[i].EndsWith(Ending, StringComparison.Ordinal))
+                {
+                    assembly = ofDotnet[i].Substring(0, ofDotnet[i].Length - Ending.Length);
+                }
             }
-            files.Add(settings);
+            // The program .NET makes to start a game without Godot.
+            ofDotnet.Remove(assembly);
+            ofDotnet.Remove(assembly + ".exe");
+            files.Add(WriteSettings(target, version, assembly + ".dll"));
         }
         else
         {
@@ -251,6 +290,11 @@ public partial class CSharpExportPlugin : EditorExportPlugin
                 }
             }
         }
+        // The folder of .NET itself is this plugin's when its loader is in it.
+        if (!app && FileAccess.FileExists(folder + "/dotnet/GodotIL2X.Loader.dll"))
+        {
+            RemoveFolder(folder + "/dotnet");
+        }
         // (An app is a folder that Godot empties itself before it writes a new one.)
         for (int i = 0; i < known.Count && !app; i++)
         {
@@ -269,6 +313,59 @@ public partial class CSharpExportPlugin : EditorExportPlugin
                 return;
             }
             AddSharedObject(files[i], ReadOnlySpan<string>.Empty, place);
+        }
+        if (target == CSharpTargets.SelfContained)
+        {
+            string inside = place.Length > 0 ? place + "/dotnet" : "dotnet";
+            AddSharedObject(AddonBin + "GodotIL2X.Loader.dll", ReadOnlySpan<string>.Empty, inside);
+            for (int i = 0; i < ofDotnet.Count; i++)
+            {
+                int end = ofDotnet[i].LastIndexOf('/');
+                AddSharedObject(dotnet + "/" + ofDotnet[i], ReadOnlySpan<string>.Empty, end < 0 ? inside : inside + "/" + ofDotnet[i].Substring(0, end));
+            }
+        }
+    }
+
+    /// <summary>An exported game has no project to read the settings of: a file next to it says what it runs.</summary>
+    private static string WriteSettings(string runtime, string version, string assembly)
+    {
+        string settings = WorkFolder + "export/godot_il2x.cfg";
+        DirAccess.MakeDirRecursiveAbsolute(ProjectSettings.GlobalizePath(WorkFolder + "export"));
+        using FileAccess? file = FileAccess.Open(settings, FileAccess.ModeFlags.Write);
+        file?.StoreString("# Written by the export of GodotIL2X.\nruntime = " + runtime + "\ndotnet_version = " + version + "\ndotnet_assembly = " + assembly + "\n");
+        return settings;
+    }
+
+    private static void RemoveFolder(string folder)
+    {
+        string[] files = DirAccess.GetFilesAt(folder);
+        for (int i = 0; i < files.Length; i++)
+        {
+            DirAccess.RemoveAbsolute(folder + "/" + files[i]);
+        }
+        string[] folders = DirAccess.GetDirectoriesAt(folder);
+        for (int i = 0; i < folders.Length; i++)
+        {
+            RemoveFolder(folder + "/" + folders[i]);
+        }
+        DirAccess.RemoveAbsolute(folder);
+    }
+
+    /// <summary>The files in a folder and in those below it, without debug symbols, as paths below the folder.</summary>
+    private static void FilesOf(string folder, string below, List<string> found)
+    {
+        string[] files = DirAccess.GetFilesAt(folder);
+        for (int i = 0; i < files.Length; i++)
+        {
+            if (!files[i].EndsWith(".pdb", StringComparison.Ordinal))
+            {
+                found.Add(below + files[i]);
+            }
+        }
+        string[] folders = DirAccess.GetDirectoriesAt(folder);
+        for (int i = 0; i < folders.Length; i++)
+        {
+            FilesOf(folder + "/" + folders[i], below + folders[i] + "/", found);
         }
     }
 

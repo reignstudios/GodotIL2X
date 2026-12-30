@@ -79,6 +79,7 @@ typedef struct {
 } gdil2x_runtime;
 
 extern const gdil2x_runtime gdil2x_runtime_dotnet;
+extern const gdil2x_runtime gdil2x_runtime_dotnet_self_contained;
 extern const gdil2x_runtime gdil2x_runtime_il2x;
 extern const gdil2x_runtime gdil2x_runtime_nativeaot;
 
