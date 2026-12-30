@@ -78,6 +78,11 @@ void *gdil2x_platform_get_symbol(void *p_library, const char *p_name);
 #define GDIL2X_LIBRARY_NAME(name) "lib" name ".so"
 #endif
 
+/* The folder of a .NET that nethost does not know: the folder of the command dotnet on the
+ * PATH, or ~/.dotnet, where Microsoft's install script puts it. False when there is none, and
+ * always on Windows, where every installer registers its place. */
+bool gdil2x_platform_find_dotnet(char *r_folder, size_t p_capacity);
+
 /* The compiler IL2X uses on this system when none is named. The editor and the commands for
  * a terminal have the same choice (CSharpTargets.DefaultIl2xCompiler, godot_il2x.cs). On
  * macOS it is LLVM: what IL2X writes as C calls setjmp for every call from Godot, which is

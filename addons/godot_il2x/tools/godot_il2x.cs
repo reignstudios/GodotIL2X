@@ -156,6 +156,59 @@ static class Shared
         return Path.GetFullPath(path);
     }
 
+    /// <summary>
+    /// The IL2X compiler: what was named (the program, its folder or the folder of IL2X), or
+    /// the usual places. The editor looks in the same ones: CSharpIl2x.cs.
+    /// </summary>
+    public static string Il2x(string? named, string projectDir)
+    {
+        string file = Windows ? "il2x.exe" : "il2x";
+        const string Build = "dotnet build IL2X.CLI -c Release";
+        string? InFolder(string folder)
+        {
+            foreach (string place in new[] { "", "Release", Path.Combine("bin", "Release"), Path.Combine("IL2X.CLI", "bin", "Release") }.Select(i => Path.Combine(folder, i)).Where(Directory.Exists))
+            {
+                string? found = Directory.GetDirectories(place, "net*").Prepend(place).Select(d => Path.Combine(d, file)).Where(File.Exists).MaxBy(File.GetLastWriteTimeUtc);
+                if (found != null)
+                {
+                    return found;
+                }
+            }
+            return null;
+        }
+        string? program;
+        string source = named ?? "";
+        if (named != null)
+        {
+            program = File.Exists(named) ? named : Directory.Exists(named) ? InFolder(named) : null;
+        }
+        else
+        {
+            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            string[] folders = [Path.GetFullPath(Path.Combine(projectDir, "..", "IL2X")), Path.Combine(home, "Dev", "IL2X")];
+            program = folders.Where(Directory.Exists).Select(InFolder).FirstOrDefault(p => p != null) ??
+                (Env("PATH") ?? "").Split(Path.PathSeparator).Where(f => f.Length > 0).Select(f => Path.Combine(f, file)).FirstOrDefault(File.Exists);
+            source = folders.FirstOrDefault(f => File.Exists(Path.Combine(f, "IL2X.CLI", "IL2X.CLI.csproj"))) ?? "";
+        }
+        if (program == null)
+        {
+            throw new Problem(source.Length > 0 && File.Exists(Path.Combine(source, "IL2X.CLI", "IL2X.CLI.csproj"))
+                ? $"IL2X is not built in {source}. Run this in that folder: {Build}"
+                : (named != null ? $"The IL2X compiler was not found at {named}." : "The IL2X compiler was not found.") +
+                  $" Pass -IL2X <path>, or set the environment variable IL2X: the path of {file}, or the folder of IL2X.");
+        }
+        program = Path.GetFullPath(program);
+        using Process ask = Start(program, ["help", "publish"], null, null, true, false);
+        string help = ask.StandardOutput.ReadToEnd();
+        ask.WaitForExit();
+        if (!help.Contains("--output-type"))
+        {
+            throw new Problem($"The IL2X compiler {program} is too old, or is not IL2X: it has no --output-type library. Update it in the folder of IL2X: git pull, then {Build}");
+        }
+        Console.WriteLine($"IL2X: {program}");
+        return program;
+    }
+
     /// <summary>Runs a program with this terminal as its own. Gives its exit code.</summary>
     public static int Run(string program, IEnumerable<string> arguments, string? folder = null, Dictionary<string, string?>? environment = null)
     {
@@ -383,7 +436,9 @@ static class Publish
                                addons/godot_il2x/bin/game/nativeaot/{Shared.Library("godot_il2x_game_aot")}
                                dotnet: the C# projects in Release
           -Compiler <name>     What builds the game library of IL2X: {string.Join(", ", Shared.Compilers)}. Default: {Shared.Compilers[0]}
-          -IL2X <path>         The IL2X compiler. Default: the environment variable IL2X.
+          -IL2X <path>         The IL2X compiler, or the folder of IL2X. Default: the environment
+                               variable IL2X, then a folder IL2X next to the project,
+                               ~/Dev/IL2X, and the PATH.
           -IL2XOptions <text>  More options for "il2x publish", in one text: "--gc boehm"
           -Export <preset>     Exports the game with this export preset of Godot, for the
                                runtime named here whatever the preset says. Godot's export
@@ -422,7 +477,7 @@ static class Publish
         string workDir = Path.Combine(projectDir, ".godot", "godot_il2x");
         if (runtime == "il2x")
         {
-            il2x = Shared.Program(il2x, "the IL2X compiler", "IL2X");
+            il2x = Shared.Il2x(il2x, projectDir);
         }
 
         // ---- 1. The game's C# for the runtime ----
@@ -551,7 +606,7 @@ static class Test
           -Reload          The reload test (tests/editor/reload_test.gd): the editor builds, and
                            loads the C# code again and again. -Runtime is that of the game.
           -Play            The play test (tests/editor/play_test.gd): Play from one open editor,
-                           on every target. It needs the environment variable IL2X.
+                           on every target. It needs IL2X: see publish -Help.
           -Stress          The long run (tests/stress/): thousands of nodes made and freed. It
                            fails also when Godot reports something left behind.
         """;
@@ -578,9 +633,10 @@ static class Test
         {
             throw new Problem($"-{kind} runs the Godot editor, not an exported game.");
         }
-        if (kind == "Play" && Shared.Env("IL2X") == null)
+        if (kind == "Play")
         {
-            throw new Problem("The play test also plays the game on IL2X: set the environment variable IL2X to the path of the IL2X compiler.");
+            // The play test also plays the game on IL2X.
+            Shared.Il2x(Shared.Env("IL2X"), Shared.ProjectDir);
         }
 
         string tests = Path.Combine(Shared.ProjectDir, "tests");

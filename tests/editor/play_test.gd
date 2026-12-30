@@ -21,7 +21,7 @@ extends SceneTree
 ## line "PLAYTEST passed=<n> failed=<n>", and ends the editor. The files it wrote are removed
 ## at the end, the loader's source is as it was, and a last build brings the C# code back to
 ## what the project has. The editor runs C# on .NET here; -Runtime names the runtime of the
-## game for all but the targets of the menu. The environment variable IL2X names the IL2X
+## game for all but the targets of the menu. The environment variable IL2X may name the IL2X
 ## compiler, which every run needs.
 
 const SOURCE := "res://tests/editor/PlayTestProbe.cs"
@@ -40,6 +40,8 @@ const NAME_VARIABLE := "GODOT_IL2X_PLAY_TEST"
 const RUNTIME_VARIABLE := "GODOT_IL2X_RUNTIME"
 const COMPILER_VARIABLE := "GODOT_IL2X_COMPILER"
 const IL2X_PATH_SETTING := "godot_il2x/il2x_compiler_path"
+const IL2X_VARIABLE := "IL2X"
+const IL2X_FOLDER := "res://.godot/godot_il2x/play_test_il2x"
 const RUN_ARGUMENTS := "editor/run/main_run_args"
 
 const SOURCE_TEXT := """using Godot;
@@ -84,6 +86,7 @@ var _runtime_before := ""
 var _compiler_before := ""
 var _local_before := ""
 var _il2x_path_before: Variant
+var _il2x_variable_before := OS.get_environment(IL2X_VARIABLE)
 var _arguments_before: Variant
 var _loader_source_before := ""
 var _outside_game := -1
@@ -216,12 +219,15 @@ func _test_menu() -> void:
 	_check("menu.lists_every_target_and_all_can_be_built", titles == wanted, ", ".join(titles))
 	_check("menu.refuses_an_unknown_target", not _plugin().call("choose_target", "il2x-gcc" if OS.get_name() == "Windows" else "il2x-msvc"))
 
+	_test_il2x_path()
 	# A target whose tool is missing cannot be chosen in the menu, and the entry says why.
+	OS.unset_environment(IL2X_VARIABLE)
 	_plugin().call("set_il2x_path", "Z:/no/such/il2x.exe")
 	_plugin().call("choose_target", "dotnet")
 	var lines := "\n".join(_plugin().call("menu_lines"))
 	_check("menu.says_what_is_missing", lines.contains("(x) .NET\n( ) .NET AOT\n( ) %s  (IL2X was not found at the path that is set) [disabled]" % TITLES[2]), lines)
 	_plugin().call("set_il2x_path", _il2x_path_before)
+	_restore_il2x_variable()
 
 	_write(SOURCE, SOURCE_TEXT.replace("TOKEN", "four"))
 	for i in TARGETS.size():
@@ -245,7 +251,57 @@ func _test_menu() -> void:
 	_restore_choice()
 
 
+## Where IL2X is: what may be picked, what is said about a wrong pick, and the order of the places.
+func _test_il2x_path() -> void:
+	var program: String = _plugin().call("il2x_program")
+	var file := "il2x.exe" if OS.get_name() == "Windows" else "il2x"
+	_check("il2x_path.is_found", program.get_file() == file and FileAccess.file_exists(program), program)
+	OS.unset_environment(IL2X_VARIABLE)
+
+	# The program, the folder it is in, folders above it and the folder of the repository.
+	var picks := {"program": program, "folder": program.get_base_dir(), "release": program.get_base_dir().get_base_dir(),
+		"repository": program.get_base_dir().path_join("../../../..").simplify_path()}
+	for pick: String in picks:
+		_plugin().call("set_il2x_path", "")
+		var said: String = _plugin().call("pick_il2x", picks[pick])
+		_check("il2x_path.picking_the_%s" % pick, said.is_empty() and EditorInterface.get_editor_settings().get_setting(IL2X_PATH_SETTING) == program, said)
+	_check("il2x_path.the_menu_says_where_from", "\n".join(_plugin().call("menu_lines")).contains("Found through the editor's settings"))
+
+	# Something else changes nothing, and the message says what is expected.
+	var said: String = _plugin().call("pick_il2x", ProjectSettings.globalize_path("res://car"))
+	_check("il2x_path.a_wrong_folder_is_explained", said.contains("Pick the file %s, or the folder of the IL2X repository" % file)
+		and EditorInterface.get_editor_settings().get_setting(IL2X_PATH_SETTING) == program, said)
+	var folder := ProjectSettings.globalize_path(IL2X_FOLDER)
+	DirAccess.make_dir_recursive_absolute(folder.path_join("IL2X.CLI/bin/Release/net10.0"))
+	_write(folder.path_join("IL2X.CLI/IL2X.CLI.csproj"), "<Project />")
+	said = _plugin().call("pick_il2x", folder)
+	_check("il2x_path.source_that_is_not_built_is_explained", said.contains("not built") and said.contains("dotnet build IL2X.CLI -c Release"), said)
+
+	# A program that knows nothing of libraries, as an IL2X of before they were there.
+	var old := folder.path_join("IL2X.CLI/bin/Release/net10.0").path_join(file)
+	if OS.get_name() == "Windows":
+		DirAccess.copy_absolute(OS.get_environment("SystemRoot").path_join("System32/whoami.exe"), old)
+	else:
+		_write(old, "#!/bin/sh\necho 'publish <program> [options]'\n")
+		FileAccess.set_unix_permissions(old, FileAccess.UNIX_READ_OWNER | FileAccess.UNIX_WRITE_OWNER | FileAccess.UNIX_EXECUTE_OWNER)
+	said = _plugin().call("pick_il2x", folder)
+	_check("il2x_path.an_old_il2x_is_explained", said.contains("too old") and said.contains("git pull"), said)
+	OS.set_environment(IL2X_VARIABLE, folder)
+	var lines := "\n".join(_plugin().call("menu_lines"))
+	_check("il2x_path.the_environment_variable_wins", lines.contains("(IL2X needs an update)") and lines.contains("Set the IL2X Path... [disabled]"), lines)
+	OS.unset_environment(IL2X_VARIABLE)
+	_remove_folder(folder, PackedStringArray())
+	_plugin().call("set_il2x_path", _il2x_path_before)
+	_restore_il2x_variable()
+
+
+func _restore_il2x_variable() -> void:
+	if not _il2x_variable_before.is_empty():
+		OS.set_environment(IL2X_VARIABLE, _il2x_variable_before)
+
+
 func _restore_choice() -> void:
+	_restore_il2x_variable()
 	if _plugin() != null and EditorInterface.get_editor_settings().get_setting(IL2X_PATH_SETTING) != _il2x_path_before:
 		_plugin().call("set_il2x_path", _il2x_path_before)
 	if _local_before.is_empty():

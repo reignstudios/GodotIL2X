@@ -307,7 +307,8 @@ public static class CSharpBuild
         string library = ProjectSettings.GlobalizePath(CSharpTargets.GameLibrary(target));
         string folder = library.Substring(0, library.LastIndexOf('/'));
         string stampFile = folder + "/built.txt";
-        string il2xPath = il2x ? Il2xPath() : "";
+        CSharpIl2x? compilerPlace = il2x ? CSharpIl2x.Find() : null;
+        string il2xPath = compilerPlace != null ? compilerPlace.Program : "";
 
         // What the game library is made of: which source files there are, and for IL2X which compiler.
         string made = sources;
@@ -335,14 +336,9 @@ public static class CSharpBuild
         string[] built;
         if (il2x)
         {
-            if (il2xPath.Length == 0)
+            if (compilerPlace == null || !compilerPlace.Check())
             {
-                Fail("The IL2X compiler is not known, and the game is to run on " + CSharpTargets.Title(target) + ". Set its place in the GodotIL2X menu of the editor (\"Set the IL2X Path...\"), or in the environment variable IL2X.");
-                return false;
-            }
-            if (!FileAccess.FileExists(il2xPath))
-            {
-                Fail("The IL2X compiler was not found: " + il2xPath);
+                Fail("The game is to run on " + CSharpTargets.Title(target) + ". " + (compilerPlace != null ? compilerPlace.Help.Replace("\n\n", " ").Replace("\n", ", then ") : ""));
                 return false;
             }
             string output = work + "il2x/" + compiler;
@@ -414,24 +410,6 @@ public static class CSharpBuild
         using FileAccess? file = FileAccess.Open(stampFile, FileAccess.ModeFlags.Write);
         file?.StoreString(made);
         return true;
-    }
-
-    /// <summary>The place of the IL2X compiler: the editor's setting, or the environment variable IL2X.</summary>
-    public static string Il2xPath()
-    {
-        if (Engine.IsEditorHint())
-        {
-            EditorSettings settings = EditorInterface.GetEditorSettings();
-            if (settings.HasSetting(Il2xPathSetting))
-            {
-                string path = settings.GetSetting(Il2xPathSetting).AsString();
-                if (path.Length > 0)
-                {
-                    return path;
-                }
-            }
-        }
-        return OS.GetEnvironment("IL2X");
     }
 
     private static string? FindProject()
@@ -684,12 +662,14 @@ public partial class CSharpBuildPlugin : EditorPlugin
     // The entries of the menu after the targets.
     private const int BuildEntry = 100;
     private const int Il2xPathEntry = 101;
+    private const int Il2xFromEntry = 102;
 
     private VBoxContainer? _panel;
     private Label? _summary;
     private ItemList? _list;
     private MenuButton? _menu;
     private FileDialog? _il2xDialog;
+    private AcceptDialog? _il2xMessage;
     private string[] _menuTargets = System.Array.Empty<string>();
     // The assembly the C# code of the editor was loaded from, as CSharpBuild.BuiltAssemblyStamp gives it.
     private string _loaded = "";
@@ -767,6 +747,11 @@ public partial class CSharpBuildPlugin : EditorPlugin
         {
             _il2xDialog.QueueFree();
             _il2xDialog = null;
+        }
+        if (_il2xMessage != null)
+        {
+            _il2xMessage.QueueFree();
+            _il2xMessage = null;
         }
         if (_panel != null)
         {
@@ -890,9 +875,20 @@ public partial class CSharpBuildPlugin : EditorPlugin
         popup.AddSeparator();
         popup.AddItem("Build", BuildEntry);
         popup.SetItemTooltip(popup.GetItemIndex(BuildEntry), "Builds the C# for " + CSharpTargets.Title(current) + " now. Play does it by itself.");
-        string il2x = CSharpBuild.Il2xPath();
-        popup.AddItem(il2x.Length > 0 ? "Set the IL2X Path..." : "Set the IL2X Path... (not set)", Il2xPathEntry);
-        popup.SetItemTooltip(popup.GetItemIndex(Il2xPathEntry), il2x.Length > 0 ? "The IL2X compiler: " + il2x : "Where the IL2X compiler (il2x) is on this computer. Kept in the editor's settings, not in the project.");
+        // Which IL2X is used and where it is known from, or what is wrong with it.
+        CSharpIl2x il2x = CSharpIl2x.Find();
+        bool usable = il2x.Check();
+        popup.AddSeparator(usable ? "IL2X: " + CSharpIl2x.Short(il2x.Program) : "IL2X: " + il2x.Problem);
+        if (usable)
+        {
+            popup.AddItem("Found through " + il2x.From, Il2xFromEntry);
+            popup.SetItemDisabled(popup.GetItemIndex(Il2xFromEntry), true);
+        }
+        popup.AddItem("Set the IL2X Path...", Il2xPathEntry);
+        bool named = OS.GetEnvironment("IL2X").Length > 0;
+        popup.SetItemDisabled(popup.GetItemIndex(Il2xPathEntry), named);
+        popup.SetItemTooltip(popup.GetItemIndex(Il2xPathEntry), named ? "The environment variable IL2X names the compiler now, and wins over the editor's settings." :
+            "Pick " + CSharpIl2x.FileName + " or the folder of IL2X. Kept in the editor's settings, not in the project." + (usable ? "" : "\n" + il2x.Help));
     }
 
     private void MenuChosen(long id)
@@ -916,24 +912,78 @@ public partial class CSharpBuildPlugin : EditorPlugin
 
     private void AskIl2xPath()
     {
+        string file = CSharpIl2x.FileName;
         if (_il2xDialog == null)
         {
             _il2xDialog = new FileDialog();
+            _il2xDialog.Name = "GodotIL2XPathDialog";
             _il2xDialog.Access = FileDialog.AccessEnum.Filesystem;
-            _il2xDialog.FileMode = FileDialog.FileModeEnum.OpenFile;
-            _il2xDialog.Title = "The IL2X compiler (il2x)";
-            _il2xDialog.FileSelected += SetIl2xPath;
+            // A file or a folder. (Setting the mode writes a title of Godot's own.)
+            _il2xDialog.FileMode = FileDialog.FileModeEnum.OpenAny;
+            _il2xDialog.Title = "Pick " + file + ", or the folder of IL2X";
+            _il2xDialog.AddFilter(file, "The IL2X compiler");
+            _il2xDialog.FileSelected += TakePickedIl2x;
+            _il2xDialog.DirSelected += TakePickedIl2x;
             EditorInterface.GetBaseControl().AddChild(_il2xDialog);
         }
-        string current = CSharpBuild.Il2xPath();
-        if (current.Length > 0)
+        CSharpIl2x current = CSharpIl2x.Find();
+        if (current.Program.Length > 0)
         {
-            _il2xDialog.CurrentPath = current;
+            _il2xDialog.CurrentPath = current.Program;
+        }
+        else if (DirAccess.DirExistsAbsolute(current.Folder))
+        {
+            _il2xDialog.CurrentDir = current.Folder;
         }
         _il2xDialog.PopupCenteredRatio(0.5f);
     }
 
-    /// <summary>Sets the place of the IL2X compiler on this computer, as the menu does: an editor setting.</summary>
+    private void TakePickedIl2x(string place)
+    {
+        string problem = PickIl2x(place);
+        if (problem.Length == 0)
+        {
+            GD.Print("C#: IL2X is ", CSharpIl2x.Find().Program, " from now on.");
+            return;
+        }
+        if (_il2xMessage == null)
+        {
+            _il2xMessage = new AcceptDialog();
+            _il2xMessage.Name = "GodotIL2XPathMessage";
+            _il2xMessage.Title = "The IL2X path";
+            _il2xMessage.DialogAutowrap = true;
+            EditorInterface.GetBaseControl().AddChild(_il2xMessage);
+        }
+        _il2xMessage.DialogText = problem;
+        _il2xMessage.PopupCentered(new Vector2I(640, 220));
+    }
+
+    /// <summary>The IL2X compiler that is used now, or empty when there is none that can be.</summary>
+    [Export]
+    public string Il2xProgram()
+    {
+        CSharpIl2x il2x = CSharpIl2x.Find();
+        return il2x.Check() ? il2x.Program : "";
+    }
+
+    /// <summary>
+    /// Takes what was picked in the window "Set the IL2X Path...": the program, its folder or
+    /// the folder of IL2X. Empty when the compiler was found there and can be used, which is
+    /// then the one that is set; else what is wrong, and nothing is set.
+    /// </summary>
+    [Export]
+    public string PickIl2x(string place)
+    {
+        CSharpIl2x picked = CSharpIl2x.At(place, "what you picked");
+        if (!picked.Check())
+        {
+            return picked.Help;
+        }
+        SetIl2xPath(picked.Program);
+        return "";
+    }
+
+    /// <summary>Sets the place of the IL2X compiler on this computer: an editor setting. Empty: look for it.</summary>
     [Export]
     public void SetIl2xPath(string path)
     {

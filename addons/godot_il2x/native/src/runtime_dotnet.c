@@ -120,7 +120,17 @@ static bool dotnet_start(void) {
 	/* 2. Find and load hostfxr. */
 	char_t hostfxr_path[GDIL2X_PATH_MAX];
 	size_t hostfxr_path_size = GDIL2X_PATH_MAX;
-	if (get_hostfxr_path(hostfxr_path, &hostfxr_path_size, NULL) != 0) {
+	int found = get_hostfxr_path(hostfxr_path, &hostfxr_path_size, NULL);
+	char dotnet_root[GDIL2X_PATH_MAX];
+	if (found != 0 && gdil2x_platform_find_dotnet(dotnet_root, sizeof(dotnet_root))) {
+		/* A .NET in a home folder is known to a terminal only, through a line in a shell's
+		 * settings, and not to a Godot that was started from the desktop. The variable is
+		 * for what this process starts as well: il2x and the game look for .NET the same way. */
+		gdil2x_platform_setenv("DOTNET_ROOT", dotnet_root);
+		hostfxr_path_size = GDIL2X_PATH_MAX;
+		found = get_hostfxr_path(hostfxr_path, &hostfxr_path_size, NULL);
+	}
+	if (found != 0) {
 		gdil2x_error("GodotIL2X: .NET was not found on this computer. No C# class is available. Install the .NET 10 runtime from https://dotnet.microsoft.com/download/dotnet/10.0");
 		return false;
 	}

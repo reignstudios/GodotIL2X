@@ -235,6 +235,12 @@ bool gdil2x_platform_getenv(const char *p_name, char *r_value, size_t p_capacity
 	return gdil2x_platform_path_to_utf8(value, r_value, p_capacity);
 }
 
+bool gdil2x_platform_find_dotnet(char *r_folder, size_t p_capacity) {
+	(void)r_folder;
+	(void)p_capacity;
+	return false;
+}
+
 void gdil2x_platform_setenv_default(const char *p_name, const char *p_value) {
 	wchar_t name[128];
 	wchar_t value[128];

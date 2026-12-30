@@ -142,14 +142,15 @@ public static class CSharpTargets
     /// </summary>
     public static string Missing(string target)
     {
-        string il2x = CSharpBuild.Il2xPath();
+        CSharpIl2x place = CSharpIl2x.Find();
+        string il2x = place.Program + place.Problem;
         ulong now = Time.GetTicksMsec();
         if (s_missing.Count == 0 || now - s_checked > 30000 || il2x != s_checkedIl2x)
         {
             s_missing.Clear();
             s_checked = now;
             s_checkedIl2x = il2x;
-            Look(il2x);
+            Look(place);
         }
         return s_missing.TryGetValue(target, out string? reason) ? reason : "";
     }
@@ -157,7 +158,7 @@ public static class CSharpTargets
     /// <summary>Forgets what was found, so that the next question looks again.</summary>
     public static void LookAgain() => s_missing.Clear();
 
-    private static void Look(string il2x)
+    private static void Look(CSharpIl2x il2x)
     {
         bool windows = OS.GetName() == "Windows";
         PutDotnetOnPath();
@@ -188,7 +189,7 @@ public static class CSharpTargets
             gcc = Runs("gcc", "--version");
         }
 
-        string il2xMissing = il2x.Length == 0 ? "the IL2X path is not set" : !FileAccess.FileExists(il2x) ? "IL2X was not found at the path that is set" : "";
+        string il2xMissing = il2x.Check() ? "" : il2x.Problem;
         string[] targets = All();
         for (int i = 0; i < targets.Length; i++)
         {

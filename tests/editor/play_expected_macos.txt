@@ -21,6 +21,16 @@ PASS play.clean.the_loader_is_built_the_same_again
 PASS play.menu.environment_wins
 PASS play.menu.lists_every_target_and_all_can_be_built
 PASS play.menu.refuses_an_unknown_target
+PASS play.il2x_path.is_found
+PASS play.il2x_path.picking_the_program
+PASS play.il2x_path.picking_the_folder
+PASS play.il2x_path.picking_the_release
+PASS play.il2x_path.picking_the_repository
+PASS play.il2x_path.the_menu_says_where_from
+PASS play.il2x_path.a_wrong_folder_is_explained
+PASS play.il2x_path.source_that_is_not_built_is_explained
+PASS play.il2x_path.an_old_il2x_is_explained
+PASS play.il2x_path.the_environment_variable_wins
 PASS play.menu.says_what_is_missing
 PASS play.menu.dotnet.can_be_chosen
 PASS play.menu.dotnet.play_builds_and_runs
@@ -38,4 +48,4 @@ PASS play.menu.again.nothing_is_compiled
 PASS play.menu.an_error_starts_no_game
 PASS play.cleanup.builds
 PASS play.cleanup.the_class_is_gone
-PLAYTEST passed=40 failed=0
+PLAYTEST passed=50 failed=0

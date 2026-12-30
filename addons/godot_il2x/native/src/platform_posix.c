@@ -11,6 +11,7 @@
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -258,6 +259,37 @@ bool gdil2x_platform_getenv(const char *p_name, char *r_value, size_t p_capacity
 	}
 	strcpy(r_value, value);
 	return true;
+}
+
+static bool is_dotnet(const char *p_folder) {
+	char path[GDIL2X_PATH_MAX];
+	return p_folder[0] == '/' && join(path, sizeof(path), p_folder, "host/fxr") && access(path, F_OK) == 0;
+}
+
+bool gdil2x_platform_find_dotnet(char *r_folder, size_t p_capacity) {
+	const char *path = getenv("PATH");
+	while (path != NULL && path[0] != '\0') {
+		const char *end = strchr(path, ':');
+		size_t length = end != NULL ? (size_t)(end - path) : strlen(path);
+		char folder[GDIL2X_PATH_MAX];
+		char command[GDIL2X_PATH_MAX];
+		char real[PATH_MAX];
+		if (length > 0 && length < sizeof(folder)) {
+			memcpy(folder, path, length);
+			folder[length] = '\0';
+			/* The command may be a link into the folder of .NET. */
+			if (join(command, sizeof(command), folder, "dotnet") && realpath(command, real) != NULL) {
+				*strrchr(real, '/') = '\0';
+				if (is_dotnet(real) && strlen(real) < p_capacity) {
+					strcpy(r_folder, real);
+					return true;
+				}
+			}
+		}
+		path = end != NULL ? end + 1 : NULL;
+	}
+	const char *home = getenv("HOME");
+	return home != NULL && join(r_folder, p_capacity, home, ".dotnet") && is_dotnet(r_folder);
 }
 
 void gdil2x_platform_setenv_default(const char *p_name, const char *p_value) {
