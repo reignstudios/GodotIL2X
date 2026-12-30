@@ -29,6 +29,10 @@ void gdil2x_config_free(void);
 /* Folder that holds this library, set before a runtime is started. */
 const pchar *gdil2x_library_dir(void);
 
+/* Folder with the files of .NET (the loader, and what the setting "dotnet_assembly" is
+ * relative to): the folder of this library, except in an exported app of macOS. */
+const pchar *gdil2x_managed_dir(void);
+
 /* The folder of the Godot project (the one with project.godot), when this library is the
  * one of a project: the .gdextension file is one folder above it then. False in an
  * exported game, which has no project folder. */

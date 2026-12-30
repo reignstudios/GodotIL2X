@@ -53,7 +53,7 @@ static void to_utf8(const pchar *p_path, char *r_utf8, size_t p_capacity) {
 }
 
 static bool dotnet_start(void) {
-	const pchar *library_dir = gdil2x_library_dir();
+	const pchar *managed_dir = gdil2x_managed_dir();
 	pchar loader_path[GDIL2X_PATH_MAX];
 	pchar config_path[GDIL2X_PATH_MAX];
 	pchar game_path[GDIL2X_PATH_MAX];
@@ -68,8 +68,8 @@ static bool dotnet_start(void) {
 				gdil2x_platform_file_exists(loader_path) && gdil2x_platform_file_exists(config_path);
 	}
 	if (!loader_runs) {
-		if (!gdil2x_platform_resolve_path(library_dir, LOADER_ASSEMBLY, loader_path, GDIL2X_PATH_MAX) ||
-				!gdil2x_platform_resolve_path(library_dir, LOADER_CONFIG, config_path, GDIL2X_PATH_MAX)) {
+		if (!gdil2x_platform_resolve_path(managed_dir, LOADER_ASSEMBLY, loader_path, GDIL2X_PATH_MAX) ||
+				!gdil2x_platform_resolve_path(managed_dir, LOADER_CONFIG, config_path, GDIL2X_PATH_MAX)) {
 			gdil2x_error("GodotIL2X: the path of the library is too long.");
 			return false;
 		}
@@ -96,7 +96,7 @@ static bool dotnet_start(void) {
 	}
 	pchar game_relative[GDIL2X_PATH_MAX];
 	if (!gdil2x_platform_path_from_utf8(game_assembly, game_relative, GDIL2X_PATH_MAX) ||
-			!gdil2x_platform_resolve_path(library_dir, game_relative, game_path, GDIL2X_PATH_MAX)) {
+			!gdil2x_platform_resolve_path(managed_dir, game_relative, game_path, GDIL2X_PATH_MAX)) {
 		gdil2x_error("GodotIL2X: the path of the game's C# assembly is not usable: %s", game_assembly);
 		return false;
 	}
@@ -111,8 +111,11 @@ static bool dotnet_start(void) {
 	 * before it calls native code. Godot is built with SSE, and a processor runs SSE code
 	 * several times slower while those halves are in use: a call such as Node3D.GetBasis
 	 * took 120 ns instead of 37. With 128 bit registers there is nothing to clear. The
-	 * runtime reads the variable when it starts; a value that is set already is kept. */
+	 * runtime reads the variable when it starts; a value that is set already is kept.
+	 * An ARM64 processor has 128 bit registers only, and nothing of this. */
+#if defined(_M_X64) || defined(__x86_64__)
 	gdil2x_platform_setenv_default("DOTNET_PreferredVectorBitWidth", "128");
+#endif
 
 	/* 2. Find and load hostfxr. */
 	char_t hostfxr_path[GDIL2X_PATH_MAX];

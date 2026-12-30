@@ -1,5 +1,5 @@
 /* Everything that differs between operating systems sits behind this header.
- * One platform_<os>.c file implements it. Windows is the only one so far. */
+ * platform_windows.c and platform_posix.c (Linux, macOS) implement it. */
 #ifndef GODOT_IL2X_PLATFORM_H
 #define GODOT_IL2X_PLATFORM_H
 
@@ -42,8 +42,12 @@ bool gdil2x_platform_make_dir(const pchar *p_path);
  * already. The copy appears whole or not at all, also when two programs make it at once. */
 bool gdil2x_platform_copy_file(const pchar *p_from, const pchar *p_to);
 
+/* Says that this process runs files of the folder, until it ends, so that no other program
+ * removes it. Nothing to do on Windows, where a file that is open cannot be deleted. */
+void gdil2x_platform_hold_folder(const pchar *p_folder);
+
 /* Removes the folders in p_parent whose names start with p_prefix, with the files in them,
- * except the one named p_keep. A folder stays when a program has a library of it open,
+ * except the one named p_keep. A folder stays when a program runs files of it,
  * and when it was made in the last minute (another program may be about to use it). */
 void gdil2x_platform_remove_folders(const pchar *p_parent, const pchar *p_prefix, const pchar *p_keep);
 

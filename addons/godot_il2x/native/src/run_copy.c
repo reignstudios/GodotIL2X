@@ -108,6 +108,7 @@ bool gdil2x_run_copy(const char *p_kind, const pchar *const *p_sources, int p_co
 			!gdil2x_platform_make_dir(folder)) {
 		return false;
 	}
+	gdil2x_platform_hold_folder(folder);
 	for (int i = 0; i < p_count; i++) {
 		if (path_length(folder) + path_length(file_name(p_sources[i])) + 2 > GDIL2X_PATH_MAX ||
 				!gdil2x_platform_resolve_path(folder, file_name(p_sources[i]), r_copies[i], GDIL2X_PATH_MAX) ||

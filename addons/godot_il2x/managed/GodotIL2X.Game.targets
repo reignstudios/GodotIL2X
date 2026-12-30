@@ -29,6 +29,12 @@
                       Lines="@(GodotIL2XGameSetting)"
                       Overwrite="true"
                       WriteOnlyWhenDifferent="true" />
+    <!-- Godot's own list of the extensions of a project, which it keeps up to date itself.
+         Without one it finds the addon late in its first start, and a first start that ends
+         at once (import from a command line) crashed after its work was done. -->
+    <WriteLinesToFile File="$(MSBuildProjectDirectory)/.godot/extension_list.cfg"
+                      Condition="!Exists('$(MSBuildProjectDirectory)/.godot/extension_list.cfg')"
+                      Lines="res://addons/godot_il2x/godot_il2x.gdextension" />
   </Target>
 
 </Project>

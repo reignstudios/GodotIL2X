@@ -155,6 +155,7 @@ public static class CSharpTargets
     private static void Look(string il2x)
     {
         bool windows = OS.GetName() == "Windows";
+        PutDotnetOnPath();
         bool dotnet = Runs("dotnet", "--version");
         // Visual Studio's own tool says where its compilers are; elsewhere they are on the PATH.
         bool msvc = false;
@@ -176,7 +177,9 @@ public static class CSharpTargets
         }
         else
         {
-            clang = Runs("clang", "--version");
+            // A Mac without Apple's command line tools has a "clang" that only opens a window
+            // which offers to install them: so ask first whether they are there.
+            clang = (OS.GetName() != "macOS" || Runs("xcode-select", "-p")) && Runs("clang", "--version");
             gcc = Runs("gcc", "--version");
         }
 
@@ -237,6 +240,45 @@ public static class CSharpTargets
         }
         // So that an empty table does not mean "not looked yet".
         s_missing[""] = "";
+    }
+
+    /// <summary>
+    /// Makes sure that this process, and what it starts (il2x starts <c>dotnet</c> too), finds
+    /// the <c>dotnet</c> command. An editor that is started from the desktop of macOS or Linux
+    /// does not get the PATH of a terminal; the .NET SDK is then looked for where its
+    /// installers put it. Does nothing on Windows, where the PATH is the same everywhere.
+    /// </summary>
+    public static void PutDotnetOnPath()
+    {
+        if (OS.GetName() == "Windows")
+        {
+            return;
+        }
+        string path = OS.GetEnvironment("PATH");
+        string[] folders = path.Split(':');
+        for (int i = 0; i < folders.Length; i++)
+        {
+            if (folders[i].Length > 0 && FileAccess.FileExists(folders[i] + "/dotnet"))
+            {
+                return;
+            }
+        }
+        // The file in /etc is where .NET itself looks.
+        const string Installed = "/etc/dotnet/install_location";
+        string named = FileAccess.FileExists(Installed) ? FileAccess.GetFileAsString(Installed).Trim() : "";
+        string[] places =
+        {
+            OS.GetEnvironment("DOTNET_ROOT"), named, "/usr/local/share/dotnet", "/usr/share/dotnet",
+            "/usr/lib/dotnet", "/usr/lib64/dotnet", OS.GetEnvironment("HOME") + "/.dotnet", "/opt/homebrew/bin",
+        };
+        for (int i = 0; i < places.Length; i++)
+        {
+            if (places[i].Length > 0 && FileAccess.FileExists(places[i] + "/dotnet"))
+            {
+                OS.SetEnvironment("PATH", path + ":" + places[i]);
+                return;
+            }
+        }
     }
 
     /// <summary>The folder of the tool that lists the installations of Visual Studio, or empty.</summary>

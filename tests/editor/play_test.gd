@@ -39,8 +39,6 @@ const RUN_FOLDER := "res://.godot/godot_il2x/run"
 const NAME_VARIABLE := "GODOT_IL2X_PLAY_TEST"
 const RUNTIME_VARIABLE := "GODOT_IL2X_RUNTIME"
 const COMPILER_VARIABLE := "GODOT_IL2X_COMPILER"
-const TARGETS := ["dotnet", "nativeaot", "il2x-msvc", "il2x-clang", "il2x-llvm"]
-const TITLES := [".NET", ".NET AOT", "IL2X (MSVC)", "IL2X (Clang)", "IL2X (LLVM)"]
 const IL2X_PATH_SETTING := "godot_il2x/il2x_compiler_path"
 const RUN_ARGUMENTS := "editor/run/main_run_args"
 
@@ -76,6 +74,9 @@ script = ExtResource("1")
 ## How long a game may take to start and write its file, and the editor to do what it is asked.
 const WAIT_MSEC := 120000
 
+## The targets of the menu on this system, with their titles.
+var TARGETS := ["dotnet", "nativeaot", "il2x-clang", "il2x-llvm"]
+var TITLES := [".NET", ".NET AOT", "IL2X (Clang)", "IL2X (LLVM)"]
 var _passed := 0
 var _failed := 0
 var _target := ""
@@ -89,6 +90,12 @@ var _outside_game := -1
 
 
 func _initialize() -> void:
+	if OS.get_name() == "Windows":
+		TARGETS.insert(2, "il2x-msvc")
+		TITLES.insert(2, "IL2X (MSVC)")
+	elif OS.get_name() == "Linux":
+		TARGETS.insert(2, "il2x-gcc")
+		TITLES.insert(2, "IL2X (GCC)")
 	_run()
 
 
@@ -207,13 +214,13 @@ func _test_menu() -> void:
 	for i in TARGETS.size():
 		wanted.append("%s|%s|" % [TARGETS[i], TITLES[i]])
 	_check("menu.lists_every_target_and_all_can_be_built", titles == wanted, ", ".join(titles))
-	_check("menu.refuses_an_unknown_target", not _plugin().call("choose_target", "il2x-gcc"))
+	_check("menu.refuses_an_unknown_target", not _plugin().call("choose_target", "il2x-gcc" if OS.get_name() == "Windows" else "il2x-msvc"))
 
 	# A target whose tool is missing cannot be chosen in the menu, and the entry says why.
 	_plugin().call("set_il2x_path", "Z:/no/such/il2x.exe")
 	_plugin().call("choose_target", "dotnet")
 	var lines := "\n".join(_plugin().call("menu_lines"))
-	_check("menu.says_what_is_missing", lines.contains("(x) .NET\n( ) .NET AOT\n( ) IL2X (MSVC)  (IL2X was not found at the path that is set) [disabled]"), lines)
+	_check("menu.says_what_is_missing", lines.contains("(x) .NET\n( ) .NET AOT\n( ) %s  (IL2X was not found at the path that is set) [disabled]" % TITLES[2]), lines)
 	_plugin().call("set_il2x_path", _il2x_path_before)
 
 	_write(SOURCE, SOURCE_TEXT.replace("TOKEN", "four"))
@@ -253,7 +260,15 @@ func _restore_choice() -> void:
 
 
 func _library(target: String) -> String:
-	return "%s/%s/%s" % [GAME_LIBRARIES, target, "godot_il2x_game_aot.dll" if target == "nativeaot" else "godot_il2x_game.dll"]
+	var name := "godot_il2x_game_aot" if target == "nativeaot" else "godot_il2x_game"
+	match OS.get_name():
+		"Windows":
+			name += ".dll"
+		"macOS":
+			name = "lib" + name + ".dylib"
+		_:
+			name = "lib" + name + ".so"
+	return "%s/%s/%s" % [GAME_LIBRARIES, target, name]
 
 
 func _library_times() -> String:

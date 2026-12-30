@@ -516,6 +516,7 @@ public static class CSharpBuild
 
     private static bool Execute(string program, string[] arguments, string what)
     {
+        CSharpTargets.PutDotnetOnPath();
         using var output = new Godot.Collections.Array();
         int exitCode = OS.Execute(program, arguments, output, true);
         var text = new System.Text.StringBuilder();
@@ -712,7 +713,7 @@ public partial class CSharpBuildPlugin : EditorPlugin
         info["name"] = CSharpBuild.Il2xPathSetting;
         info["type"] = (int)Variant.Type.String;
         info["hint"] = (int)PropertyHint.GlobalFile;
-        info["hint_string"] = "*.exe,*";
+        info["hint_string"] = OS.GetName() == "Windows" ? "*.exe,*" : "*";
         settings.AddPropertyInfo(info);
 
         // The menu, in the bar at the top of the editor, next to the buttons that play the game.

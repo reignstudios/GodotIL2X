@@ -27,8 +27,10 @@ Which runtime a game uses is chosen in the editor's menu for Play and in each ex
 - **The setting `runtime` is the runtime of the game**: of the game played from the editor, and of an export. **The editor itself runs C# on .NET**, whatever the game runs on, because it loads the C# code again after each build and only .NET can let go of code it has loaded. `editor_runtime` puts the editor on another runtime, with a restart after each build. (Until step 8 `runtime` was the runtime of the editor too. The owner asked for an editor that takes new scripts without a restart on 2026-12-29.)
 - **The editor builds, and loads the build.** Pressing Play builds first, and a plugin written in C# shows the errors. The very first build of a project is a command, because that plugin is C# itself.
 - **An export builds the C# itself**: Godot's own export, from its window or its command line, publishes for the target of the preset and takes the files along. A C# build that fails makes the export fail. `publish.ps1 -Export` goes the same way. (Until step 9 the script added the files after Godot's export.)
-- **IL2X targets used here: C and LLVM only.** First `msvc` with PortableGC, then `clang` and `--compiler llvm`. The Java target, asm.js, NaCl and PNaCl play no part.
-- **Platforms, in this order:** Windows x64, then macOS and Linux (with GCC there), then WASM. Nothing else.
+- **IL2X targets used here: C and LLVM only**, with PortableGC: `msvc` (Windows), `gcc` (Linux), `clang` and `llvm` (every system). The Java target, asm.js, NaCl and PNaCl play no part.
+- **Platforms:** Windows x64, Linux x64, macOS ARM64 and macOS x64 are supported; WASM comes next. Nothing else.
+- **Each system builds its own files.** Nothing is compiled for another system or processor: the native library, the game library and an export are made on the kind of computer they are for. So there is one native library for each processor and no universal one for macOS: the game libraries of IL2X and .NET AOT are for one processor anyway, and the SDK has the static nethost library for its own processor only.
+- **The commands for a terminal are written once**, in C# (`addons/godot_il2x/tools/godot_il2x.cs`, run by the .NET SDK as a file: `dotnet run --file`). `native/build`, `tools/publish` and `tests/run` exist as `.ps1` and `.sh`, which only start it. New logic goes into the C# file, never into a script.
 
 ## Rules for the C#
 
@@ -54,7 +56,9 @@ Steps 1 to 3 gave a rotating box on both runtimes, in the project and exported. 
 - **Step 9 (done): choosing the runtime inside Godot.** .NET AOT as a third runtime, the menu for Play, the option of the export presets.
 - **Step 7 (done): completion.** Nothing of the API left out; the classes of the editor and plugins written in C#; `async`/`await` on Godot's main thread and the rules for other threads; speed and memory (the slow path of properties measured in step 3, no garbage per frame, the long run); doc comments in the editor's help; the README.
 
-Not in these steps: macOS, Linux, WASM.
+- **Step 10 (done but for real exports): Linux x64, macOS ARM64, macOS x64**, for all runtimes. See "Linux and macOS".
+
+Not in these steps: WASM.
 
 ## What the bindings cover
 
@@ -175,16 +179,19 @@ Not in these steps: macOS, Linux, WASM.
 
 ## Targets and the menu
 
-- **The targets** (`managed/GodotIL2X.Scripting/CSharpTargets.cs`): `dotnet`, `nativeaot`, `il2x-msvc` (Windows), `il2x-gcc` (Linux: IL2X does not build with GCC on Windows, and `gcc` on a Mac is Clang), `il2x-clang`, `il2x-llvm`. The titles a person reads are there too (`.NET`, `.NET AOT`, `IL2X (MSVC)`, ...). A new target is added there, in `CSharpBuild.Publish` and in the native library.
+- **The targets** (`managed/GodotIL2X.Scripting/CSharpTargets.cs`): `dotnet`, `nativeaot`, `il2x-msvc` (Windows), `il2x-gcc` (Linux: IL2X does not build with GCC on Windows, and `gcc` on a Mac is Clang), `il2x-clang`, `il2x-llvm`. So Windows and Linux have five and macOS has four. The titles a person reads are there too (`.NET`, `.NET AOT`, `IL2X (MSVC)`, ...). A new target is added there, in `CSharpBuild.Publish` and in the native library.
 - **Two settings name a target**: `runtime` (`dotnet`, `nativeaot`, `il2x`) and `il2x_compiler`. Without the second IL2X gets `msvc` on Windows, `gcc` on Linux, `clang` on macOS. The native library (`godot_il2x.c`) and the C# of the editor (`CSharpBuild`) read them in the same order, the last one wins: `addons/godot_il2x/godot_il2x.cfg` (in git), `.godot/godot_il2x/local.cfg` (the menu writes it, git ignores it), the environment variables `GODOT_IL2X_RUNTIME` and `GODOT_IL2X_COMPILER`.
 - **So a game started from a terminal also runs on what the menu says**, and so does `tests/run.ps1` without `-Runtime`.
-- **The menu** is a `MenuButton` that the build plugin puts in front of the play buttons (`AddControlToContainer(Toolbar)`, then moved before Godot's `EditorRunBar`; if Godot renames that class the button stays at the end of the bar). Its text is the current target. An entry whose tool is missing is disabled and says what is missing: `CSharpTargets.Missing` asks `dotnet --version` and Visual Studio's `vswhere`, looks for the files of its compilers, and keeps the answer for half a minute. "Build", and "Set the IL2X Path..." for the editor setting `godot_il2x/il2x_compiler_path`.
+- **The menu** is a `MenuButton` that the build plugin puts in front of the play buttons (`AddControlToContainer(Toolbar)`, then moved before Godot's `EditorRunBar`; if Godot renames that class the button stays at the end of the bar). Its text is the current target. An entry whose tool is missing is disabled and says what is missing: `CSharpTargets.Missing` asks `dotnet --version` and Visual Studio's `vswhere`, looks for the files of its compilers (on Linux and macOS it asks `clang --version` and `gcc --version`, on a Mac only after `xcode-select -p`, because without Apple's tools `clang` opens a window that offers to install them), and keeps the answer for half a minute. "Build", and "Set the IL2X Path..." for the editor setting `godot_il2x/il2x_compiler_path`.
 - **One output per target**: `addons/godot_il2x/bin/game/<target>/` holds `godot_il2x_game.dll` (IL2X) or `godot_il2x_game_aot.dll` (.NET AOT), and `built.txt`, which says what it was made of: a hash of the paths and contents of every source file (also those of the addon), the time of the API file, and for IL2X the place and time of `il2x`. The same text means nothing is compiled; a file changed and changed back is the same text. A library that `publish.ps1` made in a terminal has no `built.txt` and is taken when it is newer than every source file.
 - **The C# project has folders of its own for each kind of build**, because the assemblies differ: `.godot/godot_il2x/bin` and `obj` for .NET, `.godot/godot_il2x/nativeaot/` for .NET AOT, `.godot/godot_il2x/il2x/cs/` for IL2X, which builds with the symbol `IL2X`. The addon's own projects never get those properties (`GodotIL2XGameProperties` in `GodotIL2X.Game.props`), so changing the target compiles no bindings again. Only a build for .NET writes `godot_il2x_game.cfg`.
 - **For Play a build for .NET comes first with every target**: the editor runs that one, and an error of the C# compiler shows after a second or two. An export leaves the editor's build alone.
+- **An editor started from the desktop** of macOS or Linux does not have the PATH of a terminal, so `dotnet` may not be on it. `CSharpTargets.PutDotnetOnPath` looks where the installers of .NET put it and adds that folder to the PATH of the process, which `il2x` inherits.
 - **`GODOT_IL2X_TARGET`** is a mark of the process with what it runs (`<process number>|il2x-llvm`), for the tests.
 
 ### .NET AOT
+
+(On Linux it links with clang or gcc. It needs no zlib of the system: the compiler package of .NET 10 brings its own.)
 
 - `dotnet publish <project> -c Release -p:GodotIL2XNativeAot=true` builds the game as a library (`NativeLib=Shared`; .NET's compiler makes a shared library only of a C# library, so the source generator is told that this library is the game and writes `godot_il2x_init` without `Main`). It has to stay free of trim and AOT warnings.
 - `native/src/runtime_nativeaot.c` loads the library and takes `godot_il2x_init`. The runtime inside starts by itself at the first call. No loader, no `hostfxr`, no thread of its own. It cannot be unloaded, so an editor on it needs a restart after a build, as with IL2X.
@@ -194,12 +201,12 @@ Not in these steps: macOS, Linux, WASM.
 ## The editor: build and reload
 
 - **The runtime of the editor.** The native library asks Godot whether it is the editor (`Engine.is_editor_hint()`, also true for `--import` and `--export-release`). There the runtime is `dotnet`, or what the setting `editor_runtime` or the environment variable `GODOT_IL2X_EDITOR_RUNTIME` names. In a game it is the target (see "Targets and the menu"). The first line says both when they differ: `GodotIL2X: ..., runtime: dotnet in the editor, il2x (llvm) for the game`.
-- **The build** (`managed/GodotIL2X.Scripting/CSharpBuild.cs`, C# that every game compiles in). `CSharpBuild.Run()` builds for the target of the game: `dotnet build <project> -c Debug`, and then for a native target `dotnet publish` (.NET AOT) or `il2x publish --output-type library --compiler <compiler> --strict`, left out when the library is made of these sources already. It blocks until the build is done, and prints how long it took. It runs the compilers directly and no script, so it needs no PowerShell. The place of the IL2X compiler is the editor's setting `godot_il2x/il2x_compiler_path` or the environment variable `IL2X`. `dotnet` is found on the PATH. No path is written anywhere in the project.
+- **The build** (`managed/GodotIL2X.Scripting/CSharpBuild.cs`, C# that every game compiles in). `CSharpBuild.Run()` builds for the target of the game: `dotnet build <project> -c Debug`, and then for a native target `dotnet publish` (.NET AOT) or `il2x publish --output-type library --compiler <compiler> --strict`, left out when the library is made of these sources already. It blocks until the build is done, and prints how long it took. It runs the compilers directly and no script, so it needs no PowerShell. Godot's errors about a "current_window" that is null, once for each build in a real window, are Godot's own (its progress dialog). The place of the IL2X compiler is the editor's setting `godot_il2x/il2x_compiler_path` or the environment variable `IL2X`. `dotnet` is found on the PATH. No path is written anywhere in the project.
 - **The plugin** `CSharpBuildPlugin` (an `EditorPlugin` with `[Tool]`, so the editor makes it by itself) builds in `_Build()`, which Godot calls before it plays the game (after it saved, `EditorRunBar::_run_scene`); false stops Play. It adds "C#: Build" to Project > Tools and the panel "C# Build" at the bottom, which lists the errors (`res://path(line,column): error CS...`); a double click opens the file at the line. The errors are also printed, and one error is pushed. It has the menu, too. Its methods `build_now`, `error_lines`, `take_build`, `choose_target`, `game_target`, `target_lines`, `menu_lines` and the rest that are exported are for the tests.
 - **Taking a build.** After a build that succeeded, and whenever the editor's window gets the focus (a build made in a terminal), the plugin compares the assembly `godot_il2x_game.cfg` names, with its file time, with the one that is loaded. When they differ it asks Godot, deferred, for `GDExtensionManager.reload_extension(<the .gdextension file>)` and then emits `extensions_reloaded`, on which the editor refreshes the inspector, its script editor and the help. Deferred, because the code that asks is the code that goes.
 - **The reload is Godot's own reload of an extension** (`reloadable = true` in the `.gdextension` file), so node types and scripts take the same way: Godot saves the stored properties of every object of a C# class, deinitializes the levels (the C# side unregisters everything), frees the native library and loads it again, initializes the levels of the scene and the editor (the C# side registers the classes of the new code), asks for a new C# object for each object it kept (`recreate_instance`), sets the saved properties and sends `NOTIFICATION_EXTENSION_RELOADED`.
 - **Under .NET the game's assembly is in a load context that can be unloaded** (the loader, `GodotIL2X.Loader/Entry.cs`: collectible in the editor only, so a game pays nothing). Each start of the runtime in the same process lets go of the context before (`Unload`, then collections) and loads the assembly again from its bytes, so a build can write the file while the editor runs. The .NET runtime and the loader stay for the life of the process.
-- **A program never runs a file that a build writes.** A program keeps the file of the code it runs open (.NET the loader, which hostfxr loads from its file; the system the game library of IL2X), and on Windows nothing can write a file that is open so. The editor builds while it runs, and while a game from an earlier Play, or one started in a terminal, may still run. So in a project the native library runs copies (`native/src/run_copy.c`): of `GodotIL2X.Loader.dll` with its `.runtimeconfig.json` for .NET, in the editor and in a game, and of the game library for IL2X and .NET AOT. A copy is in `.godot/godot_il2x/run/<kind>-<number made of the files' bytes>/`, so programs that run the same build share one, and it is made whole under another name and then renamed. Each start removes the copies of that kind that no program runs any more (not those made in the last minute). An exported game has no project folder and runs its files where they are. The game's assembly and the bindings were never held: the loader reads them into memory. Godot itself runs a copy of the native library in the editor (`~godot_il2x.dll`); a game holds `godot_il2x.dll`, which only `native/build.ps1` writes.
+- **A program never runs a file that a build writes.** A program keeps the file of the code it runs open (.NET the loader, which hostfxr loads from its file; the system the game library of IL2X), and on Windows nothing can write a file that is open so. The editor builds while it runs, and while a game from an earlier Play, or one started in a terminal, may still run. So in a project the native library runs copies (`native/src/run_copy.c`): of `GodotIL2X.Loader.dll` with its `.runtimeconfig.json` for .NET, in the editor and in a game, and of the game library for IL2X and .NET AOT. A copy is in `.godot/godot_il2x/run/<kind>-<number made of the files' bytes>/`, so programs that run the same build share one, and it is made whole under another name and then renamed. Each start removes the copies of that kind that no program runs any more (not those made in the last minute). On Windows a file that a program has open cannot be removed, which is how it is known; on Linux and macOS it can, so there each program holds a shared lock (`flock`) on `in_use.lock` in the folder of its copy, and a folder is removed only when that lock is free. An exported game has no project folder and runs its files where they are. The game's assembly and the bindings were never held: the loader reads them into memory. Godot itself runs a copy of the native library in the editor (`~godot_il2x.dll`); a game holds `godot_il2x.dll`, which only `native/build.ps1` writes.
 - **The loader is built the same from the same source.** Its project reference in `GodotIL2X.Game.props` builds it the same way whatever builds the game: always Release, and without the properties `il2x publish` passes (`GlobalPropertiesToRemove`). And `managed/Directory.Build.props` (which `tools/Directory.Build.props` imports) switches off what the .NET SDK reads from git for the addon's own projects: without it the commit is written into every assembly (the version text and the debug symbols), so each new commit compiled the loader, the bindings and the generators again. That, with the open file, was the failure of 2026-12-29: after any commit, Play in an open editor ended with `MSB3027 ... GodotIL2X.Loader.dll ... The file is locked by: "Godot Engine"`. The game's own project is left as the SDK makes it.
 - **A loader that really changed** (an update of the addon) is built while the editor runs, and a game that is played takes it at once. The editor goes on with the loader it started with, because .NET keeps it for the life of the process: the native library notes the file as a mark of the process (`gdil2x_mark_set`: an environment variable with the number of the process in it, so that a game the editor starts does not take the mark for its own; the mark that IL2X was started is one too). The build plugin compares that file with the built one, byte for byte, and prints after a build that the editor has to be restarted to use the new loader (`CSharpBuild.LoaderChanged`).
 - **Nothing of the old code may be called afterwards, and nothing may keep it in memory.** What holds function pointers into it is cleared when the levels go: classes, methods and virtual methods (unregistered), the script instances (see next point), the frame callback, the plugins of the editor (removed with `_ExitTree` before their class goes), the ties between Godot objects and C# objects. **Custom callables** are the one thing Godot keeps across a reload (a connection, a callable in a variable): in the editor they go through the loader (`CallableGate`), which gives Godot its own seven functions and passes a call on only for a callable of the code that is loaded; a callable of code that is gone is invalid, equal to nothing, and is only freed. `CSharpRuntime.LoadCount` says how many times the code was loaded, and `CSharpRuntime.EarlierLoadsInMemory` how many earlier loads the collector has not let go of: 0 unless old code left something behind, such as a thread that still runs or a static of .NET's own that points to it.
@@ -234,11 +241,51 @@ What was measured, and the rules that keep it so. The numbers are of one PC (nan
 - **What still allocates:** a `StringName` or `NodePath` that Godot returns (one small object: `node.Name` is 40 bytes), a `string` result, a C# array for a packed array, a new `Godot.Collections.Array` or `Dictionary` object for a collection Godot returns, `Callable.From(...)` (the delegate), and a `Variant` that holds a value type larger than 16 bytes (it is boxed). Keep such values in a field when a frame needs them.
 - **The long run** (`tests/stress/`, see below) makes and frees 30,000 nodes with 30,000 resources written in C#, 30,000 meshes and 30,000 signal connections over 3,000 frames, with forced collections. On every runtime the number of Godot's objects, Godot's memory and the managed memory stand still from the second sample on, and Godot reports nothing left behind at the end.
 
+## Linux and macOS
+
+What differs from Windows, all of it in the places named:
+
+- **The native library** (`native/src/platform_posix.c`): `dlopen`, `dladdr`, threads and file locks. Names: `libgodot_il2x.so`, `libgodot_il2x.dylib` (the same name for both kinds of Mac). `.NET` is found through nethost, which is linked in, as on Windows. The build looks for nethost in the packs of the SDK: a distribution of Linux that builds .NET itself names the pack after itself (`fedora.45-x64`), so the folder is searched and not computed.
+- **Structs and vectors through function pointers** needed nothing: the bindings pass them by pointer everywhere, so the calling conventions of Linux x64 and of ARM64 give the same results. The self-test prints the same 3,149 lines on all of them, floats included, with the tolerances it had.
+- **`DOTNET_PreferredVectorBitWidth`** is set on x64 only. An ARM64 processor has registers of 128 bits and nothing of that problem.
+- **Godot's list of extensions** (`.godot/extension_list.cfg`) is written by the C# build when there is none. Without it the first `--import` of a fresh project found the addon late and crashed while ending, on every system (Windows too), after its work was done.
+- **An export for macOS** is an app. Godot puts shared objects into `Contents/Frameworks` and signs each, then the app. Only signed code may be there, so the files of .NET go to `Contents/Resources/GodotIL2X` and the native library looks there (`gdil2x_managed_dir`). The app needs the right to compile code while it runs for .NET; Godot gives it when a class named `CSharpScript` exists, which ours is. `codesign --verify --deep --strict` has to accept the app.
+- **Godot's export for macOS forgets that a shared object could not be copied** (the step after it overwrites the error), so a failed C# build names a missing plug-in of the app as well (`FailExport`). And it answers yes to the feature `universal` on every Mac, so that architecture is checked by name.
+- **An export without export templates can be tested** with the editor's own program as the custom template of the preset (on macOS in a zip with `macos_template.app/Contents/MacOS/godot_macos_release.<arm64|x86_64>`, an `Info.plist` and an icon). Such a game takes a project in the folder it is started from before its own pack, so `tests/run` starts an exported game in the game's folder.
+- **`arm64` presets need the project setting** `textures/vram_compression/import_etc2_astc`.
+
+- **What a call costs there** (ns, best of seven runs of 100,000, measured on 2026-12-29; Linux on an AMD processor with Radeon 680M graphics, macOS on an Apple M6 and on an Intel Xeon W-3245). Compare within one computer only: the engine's own method costs 17, 10 and 32 there, and its property 27, 17 and 60.
+
+  | | .NET | .NET AOT | IL2X gcc | IL2X clang | IL2X llvm |
+  |---|---|---|---|---|---|
+  | **Linux:** C# method called from GDScript | 49 | 32 | 55 | 67 | 39 |
+  | C# property read from GDScript | 88 | 46 | 79 | 78 | 58 |
+  | `IsInsideTree()` | 21 | 9 | 11 | 14 | 10 |
+  | `GetTransform()` | 24 | 11 | 13 | 15 | 11 |
+  | `GetMeta("m")` | 199 | 74 | 175 | 172 | 134 |
+  | **macOS ARM64:** C# method called from GDScript | 21 | 15 | | 447 | 20 |
+  | C# property read from GDScript | 38 | 23 | | 459 | 28 |
+  | `IsInsideTree()` | 9 | 4 | | 6 | 5 |
+  | `GetTransform()` | 14 | 8 | | 8 | 6 |
+  | `GetMeta("m")` | 100 | 38 | | 719 | 502 |
+  | **macOS x64:** C# method called from GDScript | 66 | 47 | | 1,735 | 83 |
+  | C# property read from GDScript | 113 | 79 | | 1,817 | 117 |
+  | `IsInsideTree()` | 23 | 9 | | 28 | 25 |
+  | `GetTransform()` | 32 | 18 | | 35 | 27 |
+  | `GetMeta("m")` | 223 | 112 | | 2,817 | 1,958 |
+
+- **On macOS `setjmp` asks the system for the signal mask and the signal stack** (`sigprocmask`, `sigaltstack`): 227 ns on the M6, where `_setjmp` takes 2. IL2X uses it for a `try` in the C it writes, and with either compiler where it notes the registers for its collector before a call into native code that may take long. So with Clang every call from Godot into C# pays it, and with both a call such as `GetMeta` or `GetName`. A profile of `GetMeta` on LLVM shows nearly nothing else. See the next section.
+
 ## IL2X stays general
 
 IL2X has nothing to do with Godot. Nothing Godot-specific goes into it, and its repository is never changed from here. When something is missing in IL2X, stop and propose it to the owner as a general IL2X feature, in plain words with an example, before working around it.
 
-What IL2X lacks that a game written for .NET 10 may use is listed here, each proposed to the owner and none worked around in the bindings. Now: nothing known. (`Task.WhenAll(a, b)` with separate arguments builds since the IL2X of 2026-12-29, and the test `async` uses it.)
+What IL2X lacks that a game written for .NET 10 may use is listed here, each proposed to the owner and none worked around in the bindings. Now: nothing known to be missing. Two points to make it better, proposed on 2026-12-29:
+
+- On macOS, `_setjmp` and `_longjmp` in place of `setjmp` and `longjmp` (`il2x_runtime.h`): 2 ns instead of 227 each time, which would bring the calls from GDScript into C# there from 450 ns (M6) and 1,750 ns (Intel) down to about those of LLVM. Linux needs nothing, its `setjmp` does not save the signal mask.
+- On Linux and macOS the libraries keep their symbol tables. `strip` makes the game library of the test project 1.4 to 1.9 MB smaller, a quarter to a third.
+
+(`Task.WhenAll(a, b)` with separate arguments builds since the IL2X of 2026-12-29, and the test `async` uses it.)
 
 ## Git and workflow
 
@@ -269,6 +316,8 @@ The test area `menu` checks the menu and the viewer without a person: it sends t
 tests/run.ps1 -Godot <godot> [-Runtime dotnet|nativeaot|il2x] [-Compiler msvc|clang|llvm]
 tests/run.ps1 -Exe export/il2x/GodotIL2X.exe
 ```
+
+On Linux and macOS it is `tests/run.sh` with the same options (and `gcc` as a compiler on Linux). The expected lines are the same files on every system; only the play test has a file for each (`play_expected.txt` for Windows, `play_expected_linux.txt`, `play_expected_macos.txt`), because the menu has other targets.
 
 The environment variable `GODOT` works in place of `-Godot`. The first line of the run is `SELFTEST frame=60 rotation_y=0.983334`: the rotating box of step 1, now the first test scene. (The value is 59/60 because the scene's root is processed before its child `Box`.) Some tests do on purpose what gives an error, so these lines in the error output belong to a correct run: five `ERROR: C# exception ... deliberate ...` (two of them after an `await`), two `ERROR: C# script ...` (a script that an object cannot take), one `ERROR: Error calling from signal 'health_changed' ...` (a signal emitted with too few arguments), one `ERROR: Can't retrieve singleton 'EditorInterface' outside of editor.` and one `ERROR: Changing the name to nodes inside the SceneTree is only allowed from the main thread. ...`.
 
@@ -345,15 +394,15 @@ The editor of this test is on .NET; `-Runtime` names the runtime of the game it 
 - `tests/`: the test scenes, one folder per area of the bindings, with `TestCase.cs` (base class of their C# root nodes), `expected.txt` and `run.ps1`. `tests/viewer/` is not a test: it is the scene that shows one test scene to a person. `tests/editor/` is the editor test, the reload test and the play test, which are not scenes of the runner, and `tests/stress/` is the long run, which `tests/run.ps1 -Stress` starts.
 - `export/`: exported games, one folder per runtime (ignored by git).
 - `GodotIL2X.csproj`: the game assembly. It compiles every `.cs` file of the project outside `addons/godot_il2x/`.
-- `addons/godot_il2x/`: the extension. `native/` (C source and its build script), `managed/` (bindings, source generators, loader), `tools/` (the bindings generator, which the build of the bindings runs, and `publish.ps1`), `bin/` (built files, ignored by git), the `.gdextension` file, and `THIRD_PARTY_NOTICES.md` (the license notices of code that was ported; add to it when porting more).
+- `addons/godot_il2x/`: the extension. `native/` (C source and its build script), `managed/` (bindings, source generators, loader), `tools/` (the bindings generator, which the build of the bindings runs, and the commands for a terminal, `godot_il2x.cs`), `bin/` (built files, ignored by git), the `.gdextension` file, and `THIRD_PARTY_NOTICES.md` (the license notices of code that was ported; add to it when porting more).
 - `addons/godot_il2x/managed/GodotIL2X.Scripting/`: the script language, and the build of the editor with its plugin (`CSharpBuild.cs`): C# source that every game compiles in (it is not a project of its own).
 - `addons/godot_il2x/managed/GodotIL2X.Bindings/`: the hand-written part of the bindings. `Math/` (the value types), `Extensions/` (the generic helpers such as `GetNode<T>`), `NativeInterop/` (everything that talks to Godot). The classes of the engine are generated next to it at build time.
 
 ## Building
 
-All commands run from the root of this repository, in PowerShell. `<godot>` is the Godot 4.8 console executable.
+All commands run from the root of this repository. They are written for PowerShell on Windows; on Linux and macOS each script is the `.sh` next to it, with the same options. `<godot>` is the Godot 4.8 console executable (on macOS the scripts also take the `.app`).
 
-1. **Native library** (`addons/godot_il2x/bin/godot_il2x.dll`), with the newest Visual Studio that has the C++ x64 tools:
+1. **Native library** (`addons/godot_il2x/bin/godot_il2x.dll`, `libgodot_il2x.so`, `libgodot_il2x.dylib`), with the newest Visual Studio that has the C++ x64 tools, or with `cc` (or what `CC` names):
 
    ```text
    addons/godot_il2x/native/build.ps1 -Godot <godot>
@@ -373,7 +422,7 @@ All commands run from the root of this repository, in PowerShell. `<godot>` is t
 
    Which classes are written is the property `GodotBindingClasses` of the bindings project: `all` (the default: every class of the API), or names separated by `;` (base classes come with them, and a few classes the hand-written part needs). A short list builds faster while working on the generator: `dotnet build -p:GodotBindingClasses=MeshInstance3D`; a plain `dotnet build` afterwards goes back to the default.
 
-3. **Let Godot find the extension** once after a fresh checkout (this writes `.godot/`):
+3. **Let Godot read the project** once after a fresh checkout (this writes the rest of `.godot/`):
 
    ```text
    <godot> --headless --path . --import
@@ -398,7 +447,7 @@ The first runs this, with `msvc` unless `-Compiler` names another compiler:
 <il2x> publish GodotIL2X.csproj --output-type library --compiler msvc --strict -o .godot/godot_il2x/il2x/msvc
 ```
 
-and copies the game library that IL2X wrote (`.godot/godot_il2x/il2x/<compiler>/c/bin/<compiler>/GodotIL2X.dll`, or `.../llvm/bin/GodotIL2X.dll` for `llvm`) to `addons/godot_il2x/bin/game/il2x-<compiler>/godot_il2x_game.dll`, where the native library loads it from. (The setting `il2x_library`, a path relative to the native library, names another place.) `-IL2XOptions` passes more options on to `il2x publish`. The script and `CSharpBuild.Publish` run the same commands and have to be changed together. Before either one the script runs `dotnet build`, for the editor.
+and copies the game library that IL2X wrote (`.godot/godot_il2x/il2x/<compiler>/c/bin/<compiler>/GodotIL2X.dll`, or `.../llvm/bin/GodotIL2X.dll` for `llvm`) to `addons/godot_il2x/bin/game/il2x-<compiler>/godot_il2x_game.dll`, where the native library loads it from. (The setting `il2x_library`, a path relative to the native library, names another place.) `-IL2XOptions` passes more options on to `il2x publish`, in one text (`"--gc boehm"`). The command and `CSharpBuild.Publish` run the same commands and have to be changed together. Before either one the script runs `dotnet build`, for the editor.
 
 - To IL2X the game is a program built as a library: IL2X keeps `Main`, and Godot may call the game's methods only while `Main` runs. The native library starts one thread that stays inside `IL2X_Main`, waits until `Main` reports that it runs (see `ExtensionMain.ProgramMain`), and calls `IL2X_Shutdown` after Godot's last deinitialize call. Nothing of .NET is loaded on this path.
 - The collector is PortableGC, IL2X's default. The game library exports `IL2X_Main`, `IL2X_Shutdown` and `godot_il2x_init`.

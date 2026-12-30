@@ -154,6 +154,10 @@ bool gdil2x_platform_copy_file(const pchar *p_from, const pchar *p_to) {
 	return file_size(p_to, &to_size) && to_size == from_size;
 }
 
+void gdil2x_platform_hold_folder(const pchar *p_folder) {
+	(void)p_folder;
+}
+
 /* Deletes the files of a folder whose names end (p_libraries) or do not end in ".dll".
  * False when one of them could not be deleted. */
 static bool delete_files(const wchar_t *p_folder, bool p_libraries) {

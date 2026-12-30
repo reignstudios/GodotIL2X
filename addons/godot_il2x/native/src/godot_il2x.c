@@ -142,14 +142,29 @@ static const gdil2x_runtime *const s_runtimes[] = {
 };
 
 static pchar s_library_dir[GDIL2X_PATH_MAX];
+static pchar s_managed_dir[GDIL2X_PATH_MAX];
 static const gdil2x_runtime *s_runtime = NULL;
 
 const pchar *gdil2x_library_dir(void) {
 	return s_library_dir;
 }
 
+const pchar *gdil2x_managed_dir(void) {
+	return s_managed_dir;
+}
+
 static void load_settings(void) {
 	pchar path[GDIL2X_PATH_MAX];
+	memcpy(s_managed_dir, s_library_dir, sizeof(s_managed_dir));
+#ifdef __APPLE__
+	/* An exported app: this library is in Contents/Frameworks, where macOS allows signed
+	 * code only. The files of .NET are no code to it, so they are among the resources. */
+	pchar resources[GDIL2X_PATH_MAX];
+	if (gdil2x_platform_resolve_path(s_library_dir, PSTR("../Resources/GodotIL2X"), resources, GDIL2X_PATH_MAX) &&
+			gdil2x_platform_resolve_path(resources, PSTR("godot_il2x.cfg"), path, GDIL2X_PATH_MAX) && gdil2x_config_load(path)) {
+		memcpy(s_managed_dir, resources, sizeof(s_managed_dir));
+	}
+#endif
 	/* In a project the library sits in addons/godot_il2x/bin and the settings one
 	 * folder up, next to the .gdextension file. In an exported game the library sits
 	 * next to the executable, and the folder above is none of ours.
@@ -311,7 +326,7 @@ void gdil2x_set_reload_services(void **p_services) {
 
 static GDExtensionInterfaceFunctionPtr get_proc_address(const char *p_function_name) {
 	if (strcmp(p_function_name, "godot_il2x_runtime_name") == 0) {
-		return (GDExtensionInterfaceFunctionPtr)runtime_name;
+		return (GDExtensionInterfaceFunctionPtr)(void *)runtime_name;
 	}
 	if (strcmp(p_function_name, "godot_il2x_reload_services") == 0) {
 		/* Not a function: the table of a runtime that can load the C# code again, or NULL. */

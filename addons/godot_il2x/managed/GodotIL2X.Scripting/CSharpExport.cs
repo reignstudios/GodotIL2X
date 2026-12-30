@@ -65,6 +65,10 @@ public partial class CSharpExportPlugin : EditorExportPlugin
             return "";
         }
         string unsupported = Unsupported(platform);
+        if (unsupported.Length == 0)
+        {
+            unsupported = UnsupportedArchitecture();
+        }
         if (unsupported.Length > 0)
         {
             return unsupported;
@@ -113,13 +117,30 @@ public partial class CSharpExportPlugin : EditorExportPlugin
         string system = platform.GetOsName();
         if (system != "Windows" && system != "Linux" && system != "macOS")
         {
-            return "C#: GodotIL2X does not export for " + system + " yet (Windows, with Linux and macOS to follow). The exported game would have no C# code.";
+            return "C#: GodotIL2X does not export for " + system + " (Windows, Linux and macOS only). The exported game would have no C# code.";
         }
         if (system != OS.GetName())
         {
             return "C#: the C# of a game for " + system + " is compiled on " + system + ". Export this preset in the editor on a computer with " + system + ".";
         }
         return "";
+    }
+
+    /// <summary>Why the preset's processor cannot get its C#, or empty. A compiler makes code for the processor it runs on.</summary>
+    private string UnsupportedArchitecture()
+    {
+        string architecture = GetOption("binary_format/architecture").AsString();
+        // (Godot says yes to the feature "universal" on every Mac.)
+        if (architecture.Length == 0 || (architecture != "universal" && OS.HasFeature(architecture)))
+        {
+            return "";
+        }
+        if (architecture == "universal")
+        {
+            string own = OS.HasFeature("arm64") ? "arm64" : "x86_64";
+            return "C#: a game with C# is for one kind of processor, not \"universal\". Set Binary Format > Architecture of the preset to \"" + own + "\", the processor of this Mac.";
+        }
+        return "C#: the preset is for the processor " + architecture + ", and the C# of a game is compiled on a computer with that processor.";
     }
 
     public override void _ExportBegin(string[] features, bool isDebug, string path, uint flags)
@@ -131,10 +152,10 @@ public partial class CSharpExportPlugin : EditorExportPlugin
             FailExport(platform, unsupported);
             return;
         }
-        string architecture = GetOption("binary_format/architecture").AsString();
-        if (architecture.Length > 0 && !OS.HasFeature(architecture))
+        unsupported = UnsupportedArchitecture();
+        if (unsupported.Length > 0)
         {
-            FailExport(platform, "C#: the preset is for the processor " + architecture + ", and the C# of a game is compiled on a computer with that processor.");
+            FailExport(platform, unsupported);
             return;
         }
 
@@ -161,7 +182,13 @@ public partial class CSharpExportPlugin : EditorExportPlugin
         folder = slash < 0 ? "." : folder.Substring(0, slash);
 
         // The files of the runtime go next to the game, where the native library of the addon
-        // (which Godot copies there by itself) looks for them.
+        // (which Godot copies there by itself) looks for them. In an app of macOS Godot puts
+        // libraries into Contents/Frameworks and signs them, and then the whole app. macOS
+        // allows nothing but signed code there, so the files of .NET, which are no code to
+        // it, go to the resources. (Godot also gives the app the right to compile code while
+        // it runs, which .NET needs: it does so when a class named CSharpScript exists.)
+        bool app = platform.GetOsName() == "macOS";
+        string place = app && target == CSharpTargets.Dotnet ? "Contents/Resources/GodotIL2X" : "";
         var files = new List<string>();
         if (target == CSharpTargets.Dotnet)
         {
@@ -224,7 +251,8 @@ public partial class CSharpExportPlugin : EditorExportPlugin
                 }
             }
         }
-        for (int i = 0; i < known.Count; i++)
+        // (An app is a folder that Godot empties itself before it writes a new one.)
+        for (int i = 0; i < known.Count && !app; i++)
         {
             string stale = folder + "/" + known[i];
             if (!kept.Contains(known[i]) && FileAccess.FileExists(stale))
@@ -240,7 +268,7 @@ public partial class CSharpExportPlugin : EditorExportPlugin
                 FailExport(platform, "C#: a file of the runtime is missing after the build: " + files[i]);
                 return;
             }
-            AddSharedObject(files[i], ReadOnlySpan<string>.Empty, "");
+            AddSharedObject(files[i], ReadOnlySpan<string>.Empty, place);
         }
     }
 
@@ -252,9 +280,17 @@ public partial class CSharpExportPlugin : EditorExportPlugin
     /// </summary>
     private void FailExport(EditorExportPlatform platform, string message)
     {
+        const string Missing = WorkFolder + "export/the C# of the game was not built (see the errors above)";
         GD.PrintErr(message);
-        platform.AddMessage(EditorExportPlatform.ExportMessageType.Error, Category, message);
-        AddSharedObject(WorkFolder + "export/the C# of the game was not built (see the errors above)", ReadOnlySpan<string>.Empty, "");
+        // Godot writes the category in front of the message.
+        platform.AddMessage(EditorExportPlatform.ExportMessageType.Error, Category, message.StartsWith("C#: ", StringComparison.Ordinal) ? message.Substring(4) : message);
+        AddSharedObject(Missing, ReadOnlySpan<string>.Empty, "");
+        if (platform.GetOsName() == "macOS")
+        {
+            // The export for macOS forgets that a library could not be copied as soon as it
+            // looks at the plug-ins of the app; a plug-in that is missing does stop it.
+            AddMacOSPluginFile(Missing);
+        }
     }
 
     private static string FileName(string path)
