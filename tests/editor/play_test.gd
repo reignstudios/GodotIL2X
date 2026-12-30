@@ -258,6 +258,12 @@ func _test_il2x_path() -> void:
 	_check("il2x_path.is_found", program.get_file() == file and FileAccess.file_exists(program), program)
 	OS.unset_environment(IL2X_VARIABLE)
 
+	# Neither the variable nor the setting: the PATH may have one, and no other place is searched.
+	_plugin().call("set_il2x_path", "")
+	var other: String = _plugin().call("il2x_program")
+	_check("il2x_path.no_folder_is_guessed", OS.get_environment("PATH").replace("\\", "/").contains(other.get_base_dir()) if not other.is_empty()
+		else "\n".join(_plugin().call("menu_lines")).contains("(the IL2X path is not set) [disabled]"), other)
+
 	# The program, the folder it is in, folders above it and the folder of the repository.
 	var picks := {"program": program, "folder": program.get_base_dir(), "release": program.get_base_dir().get_base_dir(),
 		"repository": program.get_base_dir().path_join("../../../..").simplify_path()}

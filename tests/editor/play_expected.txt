@@ -22,6 +22,7 @@ PASS play.menu.environment_wins
 PASS play.menu.lists_every_target_and_all_can_be_built
 PASS play.menu.refuses_an_unknown_target
 PASS play.il2x_path.is_found
+PASS play.il2x_path.no_folder_is_guessed
 PASS play.il2x_path.picking_the_program
 PASS play.il2x_path.picking_the_folder
 PASS play.il2x_path.picking_the_release
@@ -51,4 +52,4 @@ PASS play.menu.again.nothing_is_compiled
 PASS play.menu.an_error_starts_no_game
 PASS play.cleanup.builds
 PASS play.cleanup.the_class_is_gone
-PLAYTEST passed=53 failed=0
+PLAYTEST passed=54 failed=0

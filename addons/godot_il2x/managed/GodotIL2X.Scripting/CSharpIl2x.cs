@@ -6,11 +6,10 @@ namespace Godot;
 /// <summary>
 /// The IL2X compiler of this computer: where it is, how it was found, or why it cannot be used.
 ///
-/// It is looked for in this order: the environment variable <c>IL2X</c>, the editor's setting,
-/// and then a few usual places: a folder <c>IL2X</c> next to the project, <c>~/Dev/IL2X</c>,
-/// and the PATH. The first two may name the program (<c>il2x.exe</c> on Windows, <c>il2x</c>
+/// It is known from the environment variable <c>IL2X</c>, else from the editor's setting, else
+/// from the PATH. No other place is looked at. The first two may name the program (<c>il2x.exe</c> on Windows, <c>il2x</c>
 /// elsewhere), the folder it is in, or the folder of the IL2X repository. The commands for a
-/// terminal (<c>godot_il2x.cs</c>) look in the same places.
+/// terminal (<c>godot_il2x.cs</c>) know the variable and the PATH.
 /// </summary>
 public sealed class CSharpIl2x
 {
@@ -56,24 +55,6 @@ public sealed class CSharpIl2x
             }
         }
 
-        CSharpIl2x? notBuilt = null;
-        string project = ProjectSettings.GlobalizePath("res://").TrimEnd('/');
-        string home = Home();
-        string[] folders = { project.Substring(0, Math.Max(project.LastIndexOf('/'), 0)) + "/IL2X", home + "/Dev/IL2X" };
-        string[] names = { "a folder next to the project", "the folder Dev/IL2X of your home folder" };
-        for (int i = 0; i < folders.Length; i++)
-        {
-            if (DirAccess.DirExistsAbsolute(folders[i]))
-            {
-                CSharpIl2x found = At(folders[i], names[i]);
-                if (found.Program.Length > 0)
-                {
-                    return found;
-                }
-                // A folder of that name which is something else is no news to anybody.
-                notBuilt ??= IsSource(folders[i]) ? found : null;
-            }
-        }
         string[] path = OS.GetEnvironment("PATH").Replace('\\', '/').Split(OS.GetName() == "Windows" ? ';' : ':');
         for (int i = 0; i < path.Length; i++)
         {
@@ -83,14 +64,10 @@ public sealed class CSharpIl2x
                 return At(file, "the PATH");
             }
         }
-        if (notBuilt != null)
-        {
-            return notBuilt;
-        }
         var nothing = new CSharpIl2x();
-        nothing.Folder = DirAccess.DirExistsAbsolute(home + "/Dev") ? home + "/Dev" : home;
-        nothing.Problem = "IL2X was not found";
-        nothing.Help = "IL2X was not found on this computer. Choose \"Set the IL2X Path...\" in the GodotIL2X menu of the editor and pick " + FileName +
+        nothing.Folder = Home();
+        nothing.Problem = "the IL2X path is not set";
+        nothing.Help = "GodotIL2X does not know where IL2X is on this computer. Choose \"Set the IL2X Path...\" in the GodotIL2X menu of the editor and pick " + FileName +
             " or the folder of IL2X, or name it in the environment variable IL2X.";
         return nothing;
     }

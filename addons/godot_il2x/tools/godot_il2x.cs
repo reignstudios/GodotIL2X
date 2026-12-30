@@ -158,9 +158,9 @@ static class Shared
 
     /// <summary>
     /// The IL2X compiler: what was named (the program, its folder or the folder of IL2X), or
-    /// the usual places. The editor looks in the same ones: CSharpIl2x.cs.
+    /// the one on the PATH. The editor has its setting as well: CSharpIl2x.cs.
     /// </summary>
-    public static string Il2x(string? named, string projectDir)
+    public static string Il2x(string? named)
     {
         string file = Windows ? "il2x.exe" : "il2x";
         const string Build = "dotnet build IL2X.CLI -c Release";
@@ -176,25 +176,14 @@ static class Shared
             }
             return null;
         }
-        string? program;
-        string source = named ?? "";
-        if (named != null)
-        {
-            program = File.Exists(named) ? named : Directory.Exists(named) ? InFolder(named) : null;
-        }
-        else
-        {
-            string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            string[] folders = [Path.GetFullPath(Path.Combine(projectDir, "..", "IL2X")), Path.Combine(home, "Dev", "IL2X")];
-            program = folders.Where(Directory.Exists).Select(InFolder).FirstOrDefault(p => p != null) ??
-                (Env("PATH") ?? "").Split(Path.PathSeparator).Where(f => f.Length > 0).Select(f => Path.Combine(f, file)).FirstOrDefault(File.Exists);
-            source = folders.FirstOrDefault(f => File.Exists(Path.Combine(f, "IL2X.CLI", "IL2X.CLI.csproj"))) ?? "";
-        }
+        string? program = named == null
+            ? (Env("PATH") ?? "").Split(Path.PathSeparator).Where(f => f.Length > 0).Select(f => Path.Combine(f, file)).FirstOrDefault(File.Exists)
+            : File.Exists(named) ? named : Directory.Exists(named) ? InFolder(named) : null;
         if (program == null)
         {
-            throw new Problem(source.Length > 0 && File.Exists(Path.Combine(source, "IL2X.CLI", "IL2X.CLI.csproj"))
-                ? $"IL2X is not built in {source}. Run this in that folder: {Build}"
-                : (named != null ? $"The IL2X compiler was not found at {named}." : "The IL2X compiler was not found.") +
+            throw new Problem(named != null && File.Exists(Path.Combine(named, "IL2X.CLI", "IL2X.CLI.csproj"))
+                ? $"IL2X is not built in {named}. Run this in that folder: {Build}"
+                : (named != null ? $"The IL2X compiler was not found at {named}." : "The place of the IL2X compiler is not known.") +
                   $" Pass -IL2X <path>, or set the environment variable IL2X: the path of {file}, or the folder of IL2X.");
         }
         program = Path.GetFullPath(program);
@@ -466,8 +455,7 @@ static class Publish
                                dotnet: the C# projects in Release
           -Compiler <name>     What builds the game library of IL2X: {string.Join(", ", Shared.Compilers)}. Default: {Shared.Compilers[0]}
           -IL2X <path>         The IL2X compiler, or the folder of IL2X. Default: the environment
-                               variable IL2X, then a folder IL2X next to the project,
-                               ~/Dev/IL2X, and the PATH.
+                               variable IL2X, then il2x on the PATH.
           -IL2XOptions <text>  More options for "il2x publish", in one text: "--gc boehm"
           -Export <preset>     Exports the game with this export preset of Godot, for the
                                runtime named here whatever the preset says. Godot's export
@@ -506,7 +494,7 @@ static class Publish
         string workDir = Path.Combine(projectDir, ".godot", "godot_il2x");
         if (runtime == "il2x")
         {
-            il2x = Shared.Il2x(il2x, projectDir);
+            il2x = Shared.Il2x(il2x);
         }
 
         // ---- 1. The game's C# for the runtime ----
@@ -635,7 +623,8 @@ static class Test
           -Reload          The reload test (tests/editor/reload_test.gd): the editor builds, and
                            loads the C# code again and again. -Runtime is that of the game.
           -Play            The play test (tests/editor/play_test.gd): Play from one open editor,
-                           on every target. It needs IL2X: see publish -Help.
+                           on every target. It needs IL2X: the path that is set in the
+                               editor, or the environment variable IL2X.
           -Stress          The long run (tests/stress/): thousands of nodes made and freed. It
                            fails also when Godot reports something left behind.
         """;
@@ -661,11 +650,6 @@ static class Test
         if (editorRun && exe != null)
         {
             throw new Problem($"-{kind} runs the Godot editor, not an exported game.");
-        }
-        if (kind == "Play")
-        {
-            // The play test also plays the game on IL2X.
-            Shared.Il2x(Shared.Env("IL2X"), Shared.ProjectDir);
         }
 
         string tests = Path.Combine(Shared.ProjectDir, "tests");

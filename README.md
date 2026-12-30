@@ -19,8 +19,8 @@ On every system:
 - **Godot 4.8**, the standard build. Below, `<godot>` is the path of its program: on Windows the console executable (`Godot_v4.8-stable_win64_console.exe`), on Linux `Godot_v4.8-stable_linux.x86_64`, on macOS `/Applications/Godot.app/Contents/MacOS/Godot`.
 - **The .NET 10 SDK.** It builds the C# on every runtime. A newer SDK works too, with the .NET 10 runtime installed next to it.
 - **For the runtime IL2X:** the IL2X compiler, built on that system: `dotnet build IL2X.CLI -c Release` in the folder of IL2X.
-  **It is found by itself** when that folder is named `IL2X` and is next to your project, or is `~/Dev/IL2X` in your home folder. Otherwise choose "Set the IL2X Path..." in the GodotIL2X menu of the editor and pick the folder of IL2X, or the program in it: `IL2X.CLI/bin/Release/net10.0/il2x.exe` (`il2x`, without an ending, on Linux and macOS).
-  Below, `<il2x>` is that folder or program; `-IL2X <il2x>` can be left out when it is found by itself.
+  **Tell the editor once where it is:** choose "Set the IL2X Path..." in the GodotIL2X menu and pick the folder of IL2X, or the program in it: `IL2X.CLI/bin/Release/net10.0/il2x.exe` (`il2x`, without an ending, on Linux and macOS).
+  Below, `<il2x>` is that folder or program; the commands for a terminal take it as `-IL2X <il2x>`, or from the environment variable `IL2X`.
 - **To export a game:** Godot's export templates (Editor > Manage Export Templates) and an export preset, as for any Godot project.
 
 And a C compiler. It builds the small native library once, .NET AOT links with it, and IL2X compiles with it:
@@ -230,8 +230,8 @@ Opening a script from the editor follows Editor Settings > Text Editor > Externa
 - **Each entry keeps what it built.** Going back to one compiles nothing as long as the code is the same.
 - **An entry that cannot be built on this PC is gray** and says what is missing.
 - **"Build"** builds for the chosen entry without playing.
-- **Which IL2X is used** and where it was found stands at the end of the menu, or what is wrong with it: not found, not built yet, or in need of an update.
-- **"Set the IL2X Path..."** names another one: pick the folder of IL2X or the program in it. It is kept in the editor's settings (Editor Settings > Godot Il2x > Il2x Compiler Path; empty means: look for it), not in your project. The environment variable `IL2X` wins over it.
+- **Which IL2X is used** and where it was found stands at the end of the menu, or what is wrong with it: no path set, not found, not built yet, or in need of an update.
+- **"Set the IL2X Path..."** says where it is: pick the folder of IL2X or the program in it. It is kept in the editor's settings (Editor Settings > Godot Il2x > Il2x Compiler Path), not in your project. The environment variable `IL2X` wins over it, and without both an `il2x` on the PATH is used. No other place is searched.
 
 **The choice is yours alone**: it is written to `.godot/godot_il2x/local.cfg`, which git ignores. What a project starts with, for everybody, is in `addons/godot_il2x/godot_il2x.cfg`: `runtime = dotnet`, `nativeaot` or `il2x`, and for IL2X `il2x_compiler = msvc`, `gcc`, `clang` or `llvm` (without it each system takes its default, which is best when people on several systems share the project). The environment variables `GODOT_IL2X_RUNTIME` and `GODOT_IL2X_COMPILER` win over both; the menu then says so and cannot be changed.
 
