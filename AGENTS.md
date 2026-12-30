@@ -211,6 +211,16 @@ Not in these steps: WASM.
 - **The loader** (`GameLoadContext`) reads only the game's assembly into memory there. Everything else, the bindings among it, comes from .NET's default context, which knows it from the `deps.json` of the program.
 - **To C# code it is .NET**: `CSharpRuntime.Name` is `dotnet`; the target (`GODOT_IL2X_TARGET`) is `dotnet-selfcontained`.
 - **Nothing is trimmed.** Tried on 2026-12-30: the folder went from 86 to 22 MB without a warning, and that .NET did not start, because what hosting needs was trimmed away as well.
+- **What it costs**, measured on 2026-12-30. A call costs what it costs on an installed .NET, and .NET 11 what .NET 10 costs, within a few ns. The whole export of the test project (most of it is Godot itself) and the time a game without a window takes to start and end:
+
+  | | .NET | Self-Contained, 10 | Self-Contained, 11 | .NET AOT |
+  |---|---|---|---|---|
+  | Windows x64 | 107 MB, 314 ms | 184 MB, 306 ms | 190 MB, 298 ms | 106 MB, 146 ms |
+  | Linux x64 | 79 MB, 326 ms | 158 MB, 317 ms | 160 MB, 312 ms | 78 MB, 181 ms |
+  | macOS ARM64 | 74 MB, 156 ms | 173 MB, 154 ms | 176 MB, 153 ms | 73 MB, 134 ms |
+  | macOS x64 | 82 MB, 564 ms | 174 MB, 556 ms | 177 MB, 555 ms | 81 MB, 394 ms |
+  | Linux ARM64 | 72 MB, 609 ms | 157 MB, 570 ms | 159 MB, 566 ms | 71 MB, 371 ms |
+  | Windows ARM64 | 95 MB, 497 ms | 181 MB, 479 ms | 187 MB, 472 ms | 94 MB, 189 ms |
 
 ### .NET AOT
 

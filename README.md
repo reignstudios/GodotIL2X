@@ -225,7 +225,7 @@ Opening a script from the editor follows Editor Settings > Text Editor > Externa
 | Entry | What it does | First build of a change |
 | --- | --- | --- |
 | .NET | runs the C# on the .NET that is installed, inside Godot | a second or two |
-| .NET Self-Contained | the same, on a .NET that comes with the game | two seconds; the very first gets .NET as a package (about 30 MB) |
+| .NET Self-Contained | the same, on a .NET that comes with the game | two seconds; the very first gets .NET as a package (about 40 MB) |
 | .NET AOT | compiles it to a native library with .NET's own compiler | several seconds |
 | IL2X (MSVC), IL2X (GCC), IL2X (Clang) | compiles it to C with IL2X, and that with this compiler | twenty seconds and more |
 | IL2X (LLVM) | compiles it to LLVM IR with IL2X | twenty seconds and more |
